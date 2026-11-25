@@ -75,7 +75,10 @@ public class PeakHarness
 
     // ------------------------------------------------------------------------------------
     /** Paints every tab offscreen to <dir>/<n>_<tab>.png (no window, no screen capture). */
-    static void snapshot(NovationPeak synth, Path dir) throws IOException
+    static void snapshot(NovationPeak synth, Path dir) throws IOException { snapshotTabs(synth, dir); }
+
+    /** Paints every tab of any editor offscreen to <dir>/<n>_<tab>.png. */
+    static void snapshotTabs(Synth synth, Path dir) throws IOException
         {
         Files.createDirectories(dir);
         for (int i = 0; i < synth.tabs.getTabCount(); i++)

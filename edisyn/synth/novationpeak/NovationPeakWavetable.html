@@ -1,0 +1,31 @@
+<html><head></head><body>
+<h1>Novation Peak [Wavetable]</h1>
+<h2>Firmware 2.1.0.8 &middot; user wavetables 1&ndash;10</h2>
+<p>An editor for the Peak's ten user wavetables. Each table has five waves; each wave is
+harmonics 1&ndash;127, each with a <b>level</b> (0 is off, then 0.25&nbsp;dB steps) and a
+<b>phase</b> (degrees), plus a DC value. Draw levels on the Wave tabs, or use the dials for
+harmonics 1&ndash;16. Every wave is normalised when it is sent (as Components does), so levels
+are relative and nothing you do can make the Peak's oscillator wrap.</p>
+
+<h3>Where edits go: the audition table only</h3>
+<p>Edits, hill-climbing and morphing play on <b>one audition table</b> (default User&nbsp;10; set it
+in the <i>Peak Wavetable</i> menu), in the Peak's RAM. Select that table on an oscillator
+(Wave More &rarr; User&nbsp;10) to hear it. Before the first upload of a session the table is read
+and saved to <tt>backups/waves/pre-put/</tt> in your peak-editor folder (chosen once), and if it
+isn't the default sine you are asked before it is replaced. Restore it with
+<tt>peaktool wave-put &lt;file&gt; --table N --allow-in-use</tt>.</p>
+<p>Uploads are RAM only: to keep a table, save it on the Peak. <b>Write Patch is refused</b>: to
+put a table into another user table, save it to disk and use peak-editor's Wavetables tab or
+<tt>peaktool wave-put</tt>, which save the table first.</p>
+
+<h3>Reading</h3>
+<p>Request Patch reads one table (six requests, one at a time); Request Current Patch reads the
+audition table. The librarian can batch-download User 1&ndash;10. Exploration leaves phases and DC
+out of mutation by default (Edit Mutation Parameters to change that).</p>
+
+<h3>Shape</h3>
+<p>The Table tab previews the Peak's Shape morph: wave k plays alone at Manual Shape 32(k&minus;1),
+with a linear crossfade between; Shape 127 is 31/32 wave 5. The preview is not sent.</p>
+
+<p>Not by or affiliated with Novation. Measurements and tools: the peak-editor project.</p>
+</body></html>
