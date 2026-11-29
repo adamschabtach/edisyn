@@ -10,9 +10,11 @@ final class NovationPeakLayout
     private NovationPeakLayout() { }
 
     /** Instructions, in order:
-          { "tab", name }  { "band" }  { "category", title, color A|B|C|global, pasteablePrefix, special }
+          { "tab", name }  { "column" }  { "band" }  { "category", title, color A|B|C|global, pasteablePrefix, special }
           { "row" }  { "param", key, caption }  { "envelope", attackKey, decayKey, sustainKey, releaseKey }
-        Each band is a row of categories; each category is a column of rows. */
+        Each band is a row of categories; each category is a column of rows. A tab whose bands
+        are split into side-by-side columns starts each column with { "column" }; other tabs
+        have none and stack their bands directly. */
     static final String[][] LAYOUT =
         {
         { "tab", "Oscillators" },
@@ -123,6 +125,7 @@ final class NovationPeakLayout
         { "param", "filterlfo1filter", "LFO1 > Filter" },
         { "param", "filterosc3filter", "Osc3 > Filter" },
         { "tab", "EGs / LFOs" },
+        { "column" },
         { "band" },
         { "category", "Amp Envelope", "B", "", "" },
         { "envelope", "ampenvelopeattack", "ampenvelopedecay", "ampenvelopesustain", "ampenveloperelease" },
@@ -165,6 +168,7 @@ final class NovationPeakLayout
         { "param", "modenvelope2delay", "Delay" },
         { "param", "modenvelope2holdtime", "Hold Time" },
         { "param", "modenvelope2repeats", "Repeats" },
+        { "column" },
         { "band" },
         { "category", "LFO 1", "A", "lfo1", "" },
         { "row" },
@@ -179,6 +183,7 @@ final class NovationPeakLayout
         { "param", "lfo1fadeinout", "Fade In/Out" },
         { "param", "lfo1oneshot", "One Shot" },
         { "param", "lfo1common", "Common" },
+        { "band" },
         { "category", "LFO 2", "A", "lfo2", "" },
         { "row" },
         { "param", "lfo2wave", "Wave" },
@@ -201,6 +206,7 @@ final class NovationPeakLayout
         { "param", "lfo3phase", "Phase" },
         { "param", "lfo3slew", "Slew" },
         { "param", "lfo3fadetime", "Fade Time" },
+        { "band" },
         { "category", "LFO 4", "B", "lfo4", "" },
         { "row" },
         { "param", "lfo4wave", "Wave" },

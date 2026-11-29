@@ -141,6 +141,8 @@ public class NovationPeak extends Synth
         {
         SynthPanel panel = null;
         VBox tab = null, column = null;
+        VBox bands = null;          // where bands go: the tab, or the current side-by-side column
+        HBox columns = null;        // holds a tab's columns, if it has any
         HBox band = null, row = null;
         Category category = null;
         String tabName = null;
@@ -152,16 +154,26 @@ public class NovationPeak extends Synth
                 {
                 case "tab":
                     finishCategory(category, column, row); category = null; row = null;
-                    if (band != null) tab.add(band);
+                    if (band != null) bands.add(band);
                     band = null;
                     if (panel != null) { panel.add(tab, BorderLayout.CENTER); addTab(tabName, panel); }
                     panel = new SynthPanel(this);
                     tab = new VBox();
+                    bands = tab;
+                    columns = null;
                     tabName = ins[1];
+                    break;
+                case "column":
+                    finishCategory(category, column, row); category = null; row = null;
+                    if (band != null) bands.add(band);
+                    band = null;
+                    if (columns == null) { columns = new HBox(); tab.add(columns); }
+                    bands = new VBox();
+                    columns.add(bands);
                     break;
                 case "band":
                     finishCategory(category, column, row); category = null; row = null;
-                    if (band != null) tab.add(band);
+                    if (band != null) bands.add(band);
                     band = new HBox();
                     break;
                 case "category":
@@ -188,7 +200,7 @@ public class NovationPeak extends Synth
                 }
             }
         finishCategory(category, column, row);
-        if (band != null) tab.add(band);
+        if (band != null) bands.add(band);
         if (panel != null) { panel.add(tab, BorderLayout.CENTER); addTab(tabName, panel); }
         }
 
