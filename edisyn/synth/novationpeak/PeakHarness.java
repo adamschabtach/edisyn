@@ -388,6 +388,23 @@ public class PeakHarness
 
         if (synth.refetchTimer != null) synth.refetchTimer.stop();
 
+        // Animate 1/2 Hold: CC 114/115 toggle Hold on the Peak rather than set it, so the editor
+        // leaves them out (no_live_control): a panel CC must not change the stored value.
+        for (String k : new String[] { "animate1hold", "animate2hold" })
+            {
+            NovationPeakParams.P p = NovationPeak.BY_KEY.get(k);
+            check(p.editable && p.route == NovationPeakParams.ROUTE_DUMP && p.cc < 0 && p.nrpnMsb < 0, k + ": should be dump-only with no CC");
+            int chartCc = k.equals("animate1hold") ? 114 : 115;
+            check(!NovationPeak.IN_CC.containsKey(chartCc), "incoming CC " + chartCc + " is mapped");
+            for (int v : new int[] { 0, 1, 64, 127 })
+                {
+                model.set(k, 127);
+                feed(synth, 0, chartCc, v);
+                check(model.get(k, -1) == 127, k + ": CC " + chartCc + " " + v + " changed it to " + model.get(k, -1));
+                }
+            model.set(k, 0);
+            }
+
         // Reverb Type / Size are coupled: a move sets the value and re-reads the edit buffer once,
         // so the other one is picked up too.
         List<String> coupled = new ArrayList<>();
@@ -482,7 +499,11 @@ public class PeakHarness
                     if (!mutable.contains(p.key))
                         check(was == now, op + ": " + p.key + " is not mutable but changed " + was + " -> " + now);
                     else if (was != now && ++changed > 0)
+                        {
                         check(now >= p.uiMin && now <= p.uiMax, op + ": " + p.key + " = " + now + " outside " + p.uiMin + ".." + p.uiMax);
+                        if (p.widget == NovationPeakParams.WIDGET_CHOOSER)
+                            check(NovationPeak.PeakModel.contains(p.values, now), op + ": chooser " + p.key + " = " + now + " is not a listed value");
+                        }
                     }
                 // Route locks: a slot that points at a locked destination with a non-neutral depth
                 // after the operation must be exactly as it was (no pitch routing created or changed),
@@ -521,6 +542,25 @@ public class PeakHarness
             check(capped > 0, op + " never changed a capped key");
             check(changed > 1000, op + " changed almost nothing");
             }
+
+        // Animate Hold is excluded by default; with it re-enabled, mutation must still land only on
+        // its listed values (0 Off, 1 On (1), 127 On), never on the meaningless raws between.
+        String[] holds = { "animate1hold", "animate2hold" };
+        int holdChanged = 0;
+        for (int round = 0; round < 1000; round++)
+            {
+            Model before = pool.get(r.nextInt(pool.size()));
+            Model m = before.copy();
+            m.mutate(r, holds, 1.0);
+            for (String k : holds)
+                {
+                int now = m.get(k, 0);
+                if (now != before.get(k, 0)) holdChanged++;
+                check(now == 0 || now == 1 || now == 127, "mutate (Hold enabled): " + k + " = " + now);
+                }
+            }
+        System.out.println("  Hold (re-enabled): " + holdChanged + " values changed in 1000 rounds");
+        check(holdChanged > 100, "Hold mutation changed almost nothing");
         }
 
     // ------------------------------------------------------------------------------------

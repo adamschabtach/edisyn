@@ -694,7 +694,8 @@ public class NovationPeak extends Synth
 
     public Model buildModel() { return new PeakModel(); }
 
-    /** Clamps mutated values to their UI range and applies the post-mutation guards from exploration.yaml. */
+    /** Clamps mutated values to their UI range (a chooser to its listed values) and applies the
+        post-mutation guards from exploration.yaml. */
     public static class PeakModel extends Model
         {
         public int reviseMutatedValue(String key, int old, int current)
@@ -702,6 +703,15 @@ public class NovationPeak extends Synth
             NovationPeakParams.P p = BY_KEY.get(key);
             if (p == null || !p.editable || p.immutable) return old;
             int v = Math.max(p.uiMin, Math.min(p.uiMax, current));
+            // Edisyn mutates a chooser over min..max of its values, so a sparse list (Animate Hold:
+            // 0, 1, 127) would get values with no meaning: snap to the nearest listed value in range.
+            if (p.widget == NovationPeakParams.WIDGET_CHOOSER && p.values != null && !contains(p.values, v))
+                {
+                int best = old;
+                for (int x : p.values)
+                    if (x >= p.uiMin && x <= p.uiMax && (best == old || Math.abs(x - v) < Math.abs(best - v))) best = x;
+                v = best;
+                }
 
             for (int g = 0; g < NovationPeakParams.GUARD_KINDS.length; g++)
                 {
