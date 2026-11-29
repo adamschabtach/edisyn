@@ -22,15 +22,18 @@ sent, so the Peak's display does not follow the patch shown here. Use <b>Send to
 Patch</b> to hear it.
 <li>Parameter changes are sent live as CC/NRPN, as the Peak's own panel sends them. Settings
 that exist only in the Peak's menus (FX matrix, LFO 3/4 wave and rate, arp clock rate, Osc 2
-ModEnv2 &gt; Pitch, the patch name) are sent as a whole edit-buffer patch a moment after you
+ModEnv2 &gt; Pitch, Animate 1/2 Hold, the patch name) are sent as a whole edit-buffer patch a moment after you
 stop changing them. The Peak stops any held note when it receives a whole patch, so play the note
 again after changing one of these.
 <li>Reverb Type and Size (FX tab, Reverb) are linked on the Peak: choosing a type also sets
 the size, and the size can move the type. Either one is sent live, then the patch is re-read
 from the Peak, so both show what the Peak now has. Randomize, hill-climbing and morph never
 change them.
-<li>Not editable: Animate 1/2
-Hold (no stored value found), user wavetables and global settings. Their stored bytes, and
+<li>Animate 1/2 Hold (Voice / Arp tab) latches that Animate button on. "On (1)" is how
+some factory patches store it; it works the same as On. The Peak's Hold CCs toggle Hold rather
+than set it, so the editor neither sends nor follows them: use Request Current Patch after
+pressing Hold on the Peak. Randomize, hill-climbing and morph leave Hold alone by default.
+<li>Not editable: user wavetables and global settings. Their stored bytes, and
 every byte of the patch this editor doesn't model, are kept unchanged.
 <li>Values the Peak stores outside the documented range (for example Arp Chance 0 in
 patches from firmware 1.x) are kept as they are and shown as "(raw N)" in menus.
