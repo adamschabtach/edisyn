@@ -457,7 +457,7 @@ public class PeakHarness
         String[] ops = { "mutate", "recombine", "crossover", "opposite", "morph" };
         for (String op : ops)
             {
-            int changed = 0;
+            int changed = 0, capped = 0;
             for (int round = 0; round < 1000; round++)
                 {
                 Model before = pool.get(r.nextInt(pool.size()));
@@ -500,11 +500,25 @@ public class PeakHarness
                             check(before.get(k, 0) == m.get(k, 0), op + ": locked routing " + keys[1] + " changed via " + k
                                 + " " + before.get(k, 0) + " -> " + m.get(k, 0));
                     }
+                // At-most caps (delay feedback, amp envelope delay): a value the operation changed
+                // must be within the cap.
+                for (int g = 0; g < NovationPeakParams.GUARD_KINDS.length; g++)
+                    {
+                    if (NovationPeakParams.GUARD_KINDS[g] != NovationPeakParams.GUARD_AT_MOST) continue;
+                    for (String k : NovationPeakParams.GUARD_KEYS[g])
+                        if (m.get(k, 0) != before.get(k, 0))
+                            {
+                            capped++;
+                            check(m.get(k, 0) <= NovationPeakParams.GUARD_LIMITS[g], op + ": " + k + " = " + m.get(k, 0)
+                                + " above its cap " + NovationPeakParams.GUARD_LIMITS[g]);
+                            }
+                    }
                 check(m.get("name", "").equals(before.get("name", "")), op + ": name changed");
                 for (int off : NovationPeakParams.HIDDEN_OFFSETS)
                     check(m.get(NovationPeak.hiddenKey(off), 0) == before.get(NovationPeak.hiddenKey(off), 0), op + ": hidden byte changed");
                 }
-            System.out.println("  " + op + ": " + changed + " values changed in 1000 rounds");
+            System.out.println("  " + op + ": " + changed + " values changed in 1000 rounds (" + capped + " of them capped keys)");
+            check(capped > 0, op + " never changed a capped key");
             check(changed > 1000, op + " changed almost nothing");
             }
         }
