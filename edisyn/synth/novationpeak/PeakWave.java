@@ -426,6 +426,73 @@ public final class PeakWave
 
     public static Coefficients fromSpectrum(double dc, double[] re, double[] im) { return fromSpectrum(dc, re, im, SAFE_PEAK); }
 
+    // ======================================================================================
+    // WAV import: one cycle of any length to coefficients (a port of analyseCycle in
+    // core/WaveSynth.cpp and coefficientsFromCycle in core/WaveCodec.cpp)
+
+    /** sinAmp[k-1] and cosAmp[k-1] of harmonics k = 1..128 (k <= n/2 only) of one cycle, by a
+        direct DFT: amplitude 2/n, or 1/n at exactly n/2, where the sine term is zero. */
+    public static double[][] analyseCycle(float[] x)
+        {
+        double[] sinAmp = new double[HARMONICS], cosAmp = new double[HARMONICS];
+        int n = x.length;
+        for (int k = 1; k <= HARMONICS && 2 * k <= n; k++)
+            {
+            double a = 0.0, b = 0.0;
+            for (int i = 0; i < n; i++)
+                {
+                double th = 2.0 * Math.PI * k * i / n;
+                a += x[i] * Math.sin(th);
+                b += x[i] * Math.cos(th);
+                }
+            double norm = (2 * k == n) ? 1.0 / n : 2.0 / n;
+            sinAmp[k - 1] = a * norm;
+            cosAmp[k - 1] = b * norm;
+            }
+        return new double[][] { sinAmp, cosAmp };
+        }
+
+    /** One cycle of any length to the integer coefficients the Peak plays: DC (the mean) and
+        harmonics 1..128, scaled to full level by fromSpectrum, as Components does each wave. */
+    public static Coefficients fromCycle(float[] x)
+        {
+        if (x.length == 0) return new Coefficients();
+        double sum = 0.0;
+        for (float v : x) sum += v;
+        double dc = sum / x.length;
+        double[][] s = analyseCycle(x);
+        double[] re = new double[HARMONICS], im = new double[HARMONICS];
+        for (int h = 0; h < HARMONICS; h++)
+            {
+            re[h] = s[1][h];
+            im[h] = -s[0][h];
+            }
+        return fromSpectrum(dc, re, im);
+        }
+
+    /** A table from a WAV's samples holding five equal single cycles, one per wave (as
+        tableFromWav with layout Five), or null with the reason in error[0]. */
+    public static Table tableFromFiveCycles(float[] samples, String name, int table, String[] error)
+        {
+        int n = samples.length;
+        if (n < 2 * WAVES) return fail(error, "the file has no audio (or under 10 samples)");
+        if (n % WAVES != 0) return fail(error, "its length (" + n + " samples) is not five equal cycles");
+        int f = n / WAVES;
+        Table t = new Table();
+        t.table = table;
+        StringBuilder nm = new StringBuilder();
+        for (int i = 0; i < Math.min(NAME_CHARS, name.length()); i++)
+            {
+            char c = name.charAt(i);
+            nm.append(c >= 0x20 && c <= 0x7E ? c : '?');
+            }
+        while (nm.length() < NAME_CHARS) nm.append(' ');
+        t.name = nm.toString();
+        for (int w = 0; w < WAVES; w++)
+            t.waves[w] = encode(fromCycle(Arrays.copyOfRange(samples, w * f, (w + 1) * f)));
+        return t;
+        }
+
     /** True if two renders sound the same: correlation at least 0.9999 and peaks within 1%
         (two silent waves are the same). */
     public static boolean similar(double[] a, double[] b)

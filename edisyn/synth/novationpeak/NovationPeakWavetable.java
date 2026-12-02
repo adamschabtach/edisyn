@@ -782,7 +782,48 @@ public class NovationPeakWavetable extends Synth
                 copyWave(from.getSelectedIndex() + 1, to.getSelectedIndex() + 1);
             });
         menu.add(copy);
+
+        JMenuItem importWav = new JMenuItem("Import WAV...");
+        importWav.addActionListener(e ->
+            {
+            FileDialog fd = new FileDialog((Frame)SwingUtilities.getRoot(this), "Import WAV (five single cycles)", FileDialog.LOAD);
+            fd.setFilenameFilter((dir, name) -> name.toLowerCase().endsWith(".wav"));
+            String last = getLastDirectory();
+            if (last != null) fd.setDirectory(last);
+            disableMenuBar();
+            fd.setVisible(true);
+            enableMenuBar();
+            if (fd.getFile() == null) return;
+            setLastDirectory(fd.getDirectory());
+            File file = new File(fd.getDirectory(), fd.getFile());
+            String error = importWav(file);
+            if (error != null) message("Cannot import " + file.getName(), "Cannot import " + file.getName() + ":\n" + error + "\n\nThe table is unchanged.");
+            });
+        menu.add(importWav);
         return frame;
+        }
+
+    /** Loads a WAV holding five equal single cycles into the editor, one cycle per wave, as one
+        undo step; the name comes from the file name. Returns null, or why nothing changed.
+        Each wave is scaled to full level when it is sent (fromSpectrum), as Components does. */
+    public String importWav(File file)
+        {
+        PeakWav.Data wav = PeakWav.read(file);
+        if (wav.error != null) return wav.error;
+        String stem = file.getName();
+        int dot = stem.lastIndexOf('.');
+        if (dot > 0) stem = stem.substring(0, dot);
+        String[] error = new String[1];
+        // The table number stays the editor's current one (apply sets it from the table).
+        PeakWave.Table t = PeakWave.tableFromFiveCycles(wav.samples, stem, model.get("number", auditionTable), error);
+        if (t == null) return error[0];
+        getUndo().push(getModel());
+        boolean push = getUndo().getWillPush();
+        getUndo().setWillPush(false);
+        apply(t);
+        getUndo().setWillPush(push);
+        updateTitle();
+        return null;
         }
 
     void copyWave(int from, int to)

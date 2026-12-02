@@ -20,6 +20,15 @@ isn't the default sine you are asked before it is replaced. Restore it with
 put a table into another user table, save it to disk and use peak-editor's Wavetables tab or
 <tt>peaktool wave-put</tt>, which save the table first.</p>
 
+<h3>Importing a WAV</h3>
+<p><i>Peak Wavetable &rarr; Import WAV...</i> loads a WAV holding <b>five equal single cycles</b>
+(the file's length divided by five), one per wave, as one undo step. Any cycle length works;
+8&ndash;32-bit PCM and 32/64-bit float are read, and only the first channel is used. Each cycle
+becomes DC plus harmonics 1&ndash;128 (fewer if the cycle is shorter than 256 samples; higher
+harmonics are dropped), and each wave is scaled to full level on its own when it is sent, as
+Components does, so level differences between the cycles are not kept. The table is named after
+the file (its first 7 characters). With sending on, the table then plays on the audition table.</p>
+
 <h3>Reading</h3>
 <p>Request Patch reads one table (six requests, one at a time); Request Current Patch reads the
 audition table. The librarian can batch-download User 1&ndash;10. Exploration leaves phases and DC

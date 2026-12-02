@@ -46,9 +46,22 @@ public class WavetableHarness
 
     static void run(String[] args) throws Exception
         {
-        if (args.length != 1 && !(args.length == 4 && args[1].equals("--snapshot")))
-            { System.err.println("usage: WavetableHarness <peak-editor dir> [--snapshot <table.syx> <png dir>]"); System.exit(2); }
+        if (args.length != 1 && !(args.length == 4 && (args[1].equals("--snapshot") || args[1].equals("--import"))))
+            { System.err.println("usage: WavetableHarness <peak-editor dir> [--snapshot <table.syx> <png dir> | --import <five-cycle.wav> <out.syx>]"); System.exit(2); }
         Path repo = Paths.get(args[0]);
+        if (args.length == 4 && args[1].equals("--import"))
+            {
+            // The table Import WAV makes of a file, as it would be uploaded to the audition table
+            // (User 10), for recording at the synth (tools/wavecal/make_import_run.py).
+            NovationPeakWavetable.testMode = true;
+            NovationPeakWavetable s = newSynth();
+            s.getModel().set("number", 9);
+            String error = s.importWav(new File(args[2]));
+            if (error != null) { System.err.println(args[2] + ": " + error); System.exit(1); }
+            Files.write(Paths.get(args[3]), PeakWave.join(PeakWave.uploadMessages(s.tableOf(s.getModel(), 9))));
+            System.out.println("wrote " + args[3] + " (\"" + s.getModel().get("name", "") + "\", User 10)");
+            System.exit(0);
+            }
         if (args.length == 4)
             {
             NovationPeakWavetable.testMode = true;
@@ -81,6 +94,8 @@ public class WavetableHarness
         List<Model> pool = new ArrayList<>();
         int tables = roundTrip(repo, pool);
         System.out.println("round trip: " + tables + " tables");
+        int imported = wavImport(repo, folder);
+        System.out.println("wav import: " + imported + " fixture tables match peak-editor");
         requests();
         System.out.println("requests: done");
         audition();
@@ -107,6 +122,186 @@ public class WavetableHarness
 
         System.out.println((failures == 0 ? "WAVETABLE HARNESS OK" : "WAVETABLE HARNESS FAILED") + ": " + checks + " checks, " + failures + " failures");
         System.exit(failures == 0 ? 0 : 1);
+        }
+
+    // ------------------------------------------------------------------------------------
+    // Import WAV
+
+    /** A WAV of one channel's samples (plus a second channel of other values if stereo), in
+        the given format, for the reader checks. */
+    static byte[] wavBytes(float[] x, int bits, boolean isFloat, boolean stereo, boolean extensible)
+        {
+        int ch = stereo ? 2 : 1, bytesPer = bits / 8, block = ch * bytesPer;
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        java.util.function.BiConsumer<Long, Integer> le = (v, n) -> { for (int i = 0; i < n; i++) o.write((int)(v >> (8 * i)) & 0xFF); };
+        o.writeBytes("RIFF".getBytes()); le.accept(0L, 4); o.writeBytes("WAVE".getBytes());
+        o.writeBytes("fmt ".getBytes()); le.accept((long)(extensible ? 40 : 16), 4);
+        le.accept((long)(extensible ? 0xFFFE : isFloat ? 3 : 1), 2); le.accept((long)ch, 2); le.accept(48000L, 4);
+        le.accept(48000L * block, 4); le.accept((long)block, 2); le.accept((long)bits, 2);
+        if (extensible) { le.accept(22L, 2); le.accept((long)bits, 2); le.accept(1L, 4); le.accept((long)(isFloat ? 3 : 1), 2); for (int i = 0; i < 14; i++) o.write(0); }
+        o.writeBytes("LIST".getBytes()); le.accept(3L, 4); o.writeBytes(new byte[] { 'a', 'b', 'c', 0 });   // odd chunk + pad
+        o.writeBytes("data".getBytes()); le.accept((long)x.length * block, 4);
+        for (int f = 0; f < x.length; f++)
+            for (int c = 0; c < ch; c++)
+                {
+                double v = c == 0 ? x[f] : -0.5 * x[f];
+                if (isFloat && bits == 32) le.accept((long)Float.floatToIntBits((float)v), 4);
+                else if (isFloat) le.accept(Double.doubleToLongBits(v), 8);
+                else if (bits == 8) o.write((int)Math.max(0, Math.min(255, Math.round(v * 128.0) + 128)));
+                else le.accept(Math.max(-(1L << (bits - 1)), Math.min((1L << (bits - 1)) - 1, Math.round(v * (1L << (bits - 1))))), bytesPer);
+                }
+        byte[] b = o.toByteArray();
+        long riff = b.length - 8;
+        for (int i = 0; i < 4; i++) b[4 + i] = (byte)(riff >> (8 * i));
+        return b;
+        }
+
+    static float[] fiveCycles(int n, java.util.function.IntFunction<java.util.function.DoubleUnaryOperator> wave)
+        {
+        float[] x = new float[5 * n];
+        for (int w = 0; w < 5; w++)
+            for (int i = 0; i < n; i++) x[w * n + i] = (float)wave.apply(w).applyAsDouble((double)i / n);
+        return x;
+        }
+
+    @SuppressWarnings("unchecked")
+    static int wavImport(Path repo, Path tmp) throws Exception
+        {
+        // 1. The same tables as peak-editor's tableFromWav (Five), within 1 per value.
+        Path fixture = repo.resolve("tests/fixtures/edisyn/wav_import_vectors.json");
+        Map<String, Object> j = (Map<String, Object>)new PeakHarness.Json(new String(Files.readAllBytes(fixture), "UTF-8")).value();
+        int n = 0, exact = 0, values = 0;
+        for (Object o : (List<Object>)j.get("tables"))
+            {
+            Map<String, Object> t = (Map<String, Object>)o;
+            String file = (String)t.get("file");
+            PeakWav.Data wav = PeakWav.read(repo.resolve(file).toFile());
+            check(wav.error == null, file + ": " + wav.error);
+            if (wav.error != null) continue;
+            String stem = Paths.get(file).getFileName().toString().replaceAll("\\.wav$", "");
+            String[] err = new String[1];
+            PeakWave.Table got = PeakWave.tableFromFiveCycles(wav.samples, stem, 9, err);
+            check(got != null, file + ": " + err[0]);
+            if (got == null) continue;
+            check(got.name.equals(t.get("name")), file + ": name '" + got.name + "', expected '" + t.get("name") + "'");
+            List<Object> waves = (List<Object>)t.get("waves");
+            for (int w = 0; w < PeakWave.WAVES; w++)
+                {
+                Map<String, Object> e = (Map<String, Object>)waves.get(w);
+                PeakWave.Coefficients c = PeakWave.decode(got.waves[w]);
+                int[] er = ints(e.get("re")), ei = ints(e.get("im"));
+                int edc = ((Number)e.get("dc")).intValue();
+                int worst = Math.abs(c.dc - edc);
+                for (int h = 0; h < PeakWave.HARMONICS; h++) worst = Math.max(worst, Math.max(Math.abs(c.re[h] - er[h]), Math.abs(c.im[h] - ei[h])));
+                check(worst <= 1, file + " wave " + (w + 1) + ": a value differs by " + worst + " from tableFromWav");
+                PeakWave.Coefficients ec = new PeakWave.Coefficients();
+                ec.dc = edc; System.arraycopy(er, 0, ec.re, 0, er.length); System.arraycopy(ei, 0, ec.im, 0, ei.length);
+                double corr = PeakWave.correlation(PeakWave.render(c), PeakWave.render(ec));
+                check(corr >= 0.99999 || (PeakWave.renderedPeak(c) < 1e-9 && PeakWave.renderedPeak(ec) < 1e-9), file + " wave " + (w + 1) + ": correlation " + corr);
+                check(PeakWave.renderedPeak(c) <= PeakWave.SAFE_PEAK, file + " wave " + (w + 1) + ": rendered peak " + PeakWave.renderedPeak(c));
+                if (worst == 0) exact++;
+                values++;
+                }
+            n++;
+            }
+        System.out.println("  " + exact + " of " + values + " waves identical to tableFromWav, the rest within 1 per value");
+
+        // 2. The reader: every format gives the same cycle, within its quantisation.
+        float[] ref = fiveCycles(500, w -> t -> 0.8 * Math.sin(2 * Math.PI * (w + 1) * t) + 0.1 * (2 * t - 1));
+        int[][] formats = { { 8, 0 }, { 16, 0 }, { 24, 0 }, { 32, 0 }, { 32, 1 }, { 64, 1 } };
+        PeakWave.Table refTable = PeakWave.tableFromFiveCycles(ref, "ref", 9, new String[1]);
+        for (int[] f : formats)
+            for (int variant = 0; variant < 3; variant++)
+                {
+                boolean stereo = variant == 1, ext = variant == 2;
+                String what = f[0] + "-bit " + (f[1] == 1 ? "float" : "PCM") + (stereo ? " stereo" : "") + (ext ? " extensible" : "");
+                PeakWav.Data d = PeakWav.parse(wavBytes(ref, f[0], f[1] == 1, stereo, ext));
+                check(d.error == null && d.samples.length == ref.length, what + ": " + d.error);
+                if (d.error != null) continue;
+                double tol = f[1] == 1 ? 1e-7 : 1.0 / (1L << (f[0] - 1)) + 1e-7;
+                double maxErr = 0;
+                for (int i = 0; i < ref.length; i++) maxErr = Math.max(maxErr, Math.abs(d.samples[i] - ref[i]));
+                check(maxErr <= tol, what + ": channel 0 differs by " + maxErr);
+                if (f[0] >= 16)
+                    {
+                    PeakWave.Table t = PeakWave.tableFromFiveCycles(d.samples, "ref", 9, new String[1]);
+                    for (int w = 0; w < PeakWave.WAVES; w++)
+                        check(PeakWave.correlation(PeakWave.render(PeakWave.decode(t.waves[w])), PeakWave.render(PeakWave.decode(refTable.waves[w]))) >= 0.99999,
+                              what + " wave " + (w + 1) + " encodes differently");
+                    }
+                }
+
+        // 3. Known spectra: a sine, a cosine and the Nyquist alternation land where they should,
+        //    and cycles at different levels all come out at full level (each wave on its own).
+        float[] known = new float[5 * 256];
+        for (int i = 0; i < 256; i++)
+            {
+            known[i] = (float)(0.5 * Math.sin(2 * Math.PI * i / 256));
+            known[256 + i] = (float)(0.5 * Math.cos(2 * Math.PI * i / 256));
+            known[512 + i] = i % 2 == 0 ? 0.25f : -0.25f;
+            known[768 + i] = (float)(0.02 * Math.sin(2 * Math.PI * 3 * i / 256));
+            known[1024 + i] = (float)(0.9 * (2.0 * i / 256 - 1));
+            }
+        PeakWave.Table kt = PeakWave.tableFromFiveCycles(known, "known", 9, new String[1]);
+        PeakWave.Coefficients k0 = PeakWave.decode(kt.waves[0]), k1 = PeakWave.decode(kt.waves[1]), k2 = PeakWave.decode(kt.waves[2]), k3 = PeakWave.decode(kt.waves[3]);
+        check(k0.im[0] == -8191 && Math.abs(k0.re[0]) <= 1, "a sine imports as im_1 = -8191 (got " + k0.re[0] + "/" + k0.im[0] + ")");
+        check(k1.re[0] == 8191 && Math.abs(k1.im[0]) <= 1, "a cosine imports as re_1 = 8191 (got " + k1.re[0] + "/" + k1.im[0] + ")");
+        check(k2.re[127] == 8191 && k2.im[127] == 0 && k2.re[0] == 0, "the alternation at 256 samples imports as re_128 = 8191 (got " + k2.re[127] + ")");
+        check(k3.im[2] == -8191, "a quiet third harmonic comes out at full level (got " + k3.im[2] + ")");
+        for (int w = 0; w < PeakWave.WAVES; w++)
+            {
+            PeakWave.Coefficients c = PeakWave.decode(kt.waves[w]);
+            int largest = Math.abs(c.dc);
+            for (int h = 0; h < PeakWave.HARMONICS; h++) largest = Math.max(largest, Math.max(Math.abs(c.re[h]), Math.abs(c.im[h])));
+            check(PeakWave.renderedPeak(c) > 0.98 * PeakWave.SAFE_PEAK || largest >= PeakWave.VALUE_MAX - 2, "known wave " + (w + 1) + " is at full level");
+            }
+
+        // 4. The editor: importWav loads the table under the file's name, as one undo step, and
+        //    refuses bad files with the model untouched.
+        NovationPeakWavetable synth = newSynth();
+        synth.getUndo().setWillPush(true);
+        synth.getModel().set("number", 4);
+        Model before = synth.getModel().copy();
+        Path good = tmp.resolve("Bright Saws.wav");
+        Files.write(good, wavBytes(known, 24, false, false, false));
+        check(synth.importWav(good.toFile()) == null, "importWav loads a five-cycle file");
+        check(synth.getModel().get("name", "").equals("Bright "), "the name comes from the file name (got '" + synth.getModel().get("name", "") + "')");
+        check(synth.getModel().get("number", -1) == 4, "the table number is kept");
+        PeakWave.Table loaded = synth.tableOf(synth.getModel(), 4);
+        for (int w = 0; w < PeakWave.WAVES; w++)
+            {
+            PeakWave.Coefficients c = PeakWave.decode(loaded.waves[w]);
+            check(PeakWave.renderedPeak(c) <= PeakWave.SAFE_PEAK, "imported wave " + (w + 1) + " stays within the safe peak");
+            check(PeakWave.correlation(PeakWave.render(c), PeakWave.render(PeakWave.decode(kt.waves[w]))) >= 0.9999 || PeakWave.renderedPeak(c) < 1e-9,
+                  "imported wave " + (w + 1) + " is sent as imported");
+            }
+        synth.doUndo(false);
+        check(synth.getModel().get("name", "").equals(before.get("name", "")) && NovationPeakWavetable.sameSound(synth.getModel(), before), "one undo restores the previous table");
+        Model kept = synth.getModel().copy();
+        byte[] goodBytes = wavBytes(known, 24, false, false, false);
+        byte[][] bad =
+            {
+            "not a wav at all".getBytes(),
+            Arrays.copyOf(goodBytes, goodBytes.length - 100),                                   // data runs past the end
+            wavBytes(Arrays.copyOf(known, known.length - 3), 24, false, false, false),          // not five equal cycles
+            wavBytes(new float[0], 16, false, false, false),                                    // no audio
+            };
+        byte[] adpcm = goodBytes.clone(); adpcm[20] = 2;                                         // format code 2
+        byte[] bits12 = wavBytes(known, 16, false, false, false); bits12[34] = 12;               // 12-bit
+        List<byte[]> bads = new ArrayList<>(Arrays.asList(bad)); bads.add(adpcm); bads.add(bits12);
+        List<String> reasons = new ArrayList<>();
+        for (int i = 0; i < bads.size(); i++)
+            {
+            Path f = tmp.resolve("bad" + i + ".wav");
+            Files.write(f, bads.get(i));
+            String why = synth.importWav(f.toFile());
+            reasons.add(why);
+            check(why != null, "bad file " + i + " is refused");
+            check(NovationPeakWavetable.sameSound(synth.getModel(), kept) && synth.getModel().get("name", "").equals(kept.get("name", "")), "bad file " + i + " leaves the table unchanged (" + why + ")");
+            }
+        System.out.println("  bad files refused: " + String.join("; ", reasons));
+        synth.getUndo().setWillPush(false);
+        return n;
         }
 
     static NovationPeakWavetable newSynth()
