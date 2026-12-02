@@ -68,6 +68,8 @@ public class PeakHarness
         System.out.println("incoming: " + incoming + " panel moves followed");
         policy(synth, repo);
         System.out.println("policy: done");
+        int shown = choosers(synth);
+        System.out.println("choosers: " + shown + " values shown and picked");
 
         System.out.println((failures == 0 ? "PEAK HARNESS OK" : "PEAK HARNESS FAILED") + ": " + checks + " checks, " + failures + " failures");
         System.exit(failures == 0 ? 0 : 1);
@@ -443,6 +445,52 @@ public class PeakHarness
 
         synth.captureOutgoing = null;
         return followed;
+        }
+
+    // ------------------------------------------------------------------------------------
+    static void collectChoosers(java.awt.Component c, List<NovationPeak.PeakChooser> out)
+        {
+        if (c instanceof NovationPeak.PeakChooser) out.add((NovationPeak.PeakChooser)c);
+        if (c instanceof java.awt.Container)
+            for (java.awt.Component child : ((java.awt.Container)c).getComponents())
+                collectChoosers(child, out);
+        }
+
+    /** Every chooser shows each of its values as that value's label (Edisyn's own Chooser showed
+        Wave More 71-73, User 8-10, as User 6), map() names it, and picking each entry stores its
+        value. The patch is put back afterwards. */
+    static int choosers(NovationPeak synth)
+        {
+        List<NovationPeak.PeakChooser> found = new ArrayList<>();
+        collectChoosers(synth.tabs, found);
+        int expected = 0;
+        for (NovationPeakParams.P p : NovationPeakParams.PARAMS)
+            if (p.editable && p.widget == NovationPeakParams.WIDGET_CHOOSER) expected++;
+        check(found.size() == expected, "choosers: " + found.size() + " found, " + expected + " editable chooser parameters");
+
+        Model saved = synth.getModel().copy();
+        int shown = 0;
+        for (NovationPeak.PeakChooser c : found)
+            {
+            String key = c.getKey();
+            for (int i = 0; i < c.values.length; i++)
+                {
+                int v = c.values[i];
+                synth.getModel().set(key, v);
+                check(c.getIndex() == i, key + " = " + v + " shows entry " + c.getIndex() + " ('" + c.getElement(Math.max(0, c.getIndex())) + "'), not " + i + " ('" + c.getElement(i) + "')");
+                check(c.map(v).equals(c.getElement(i)), key + " = " + v + " maps to '" + c.map(v) + "', not '" + c.getElement(i) + "'");
+                shown++;
+                }
+            for (int i = c.values.length - 1; i >= 0; i--)
+                {
+                c.getCombo().setSelectedIndex(i);       // as if picked from the menu
+                check(synth.getModel().get(key, -1) == c.values[i], key + ": picking '" + c.getElement(i) + "' stored " + synth.getModel().get(key, -1) + ", not " + c.values[i]);
+                }
+            }
+        for (String key : saved.getKeys())
+            if (saved.isString(key)) synth.getModel().set(key, saved.get(key, ""));
+            else synth.getModel().set(key, saved.get(key, 0));
+        return shown;
         }
 
     // ------------------------------------------------------------------------------------

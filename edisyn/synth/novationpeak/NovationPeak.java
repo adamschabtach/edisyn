@@ -243,7 +243,7 @@ public class NovationPeak extends Synth
         switch (p.widget)
             {
             case NovationPeakParams.WIDGET_CHOOSER:
-                comp = new Chooser(caption, this, p.key, p.labels, p.values);
+                comp = new PeakChooser(caption, this, p.key, p.labels, p.values);
                 break;
             case NovationPeakParams.WIDGET_CHECK:
                 comp = new CheckBox(caption, this, p.key);
@@ -263,6 +263,47 @@ public class NovationPeak extends Synth
         model.setMinMax(p.key, p.storeMin, p.storeMax);
         if (p.widget == NovationPeakParams.WIDGET_DIAL) model.setMetricMinMax(p.key, p.metricMin, p.metricMax);
         return comp;
+        }
+
+    /** A Chooser whose values need not be 0..n-1. Edisyn's Chooser looks the stored value up
+        among its values, but first clamps it to the number of entries, and its map() takes the
+        value as an index. Wave More lists 70 entries for values 4-73, so a stored 71-73
+        (User 8-10) showed as User 6. This one looks the value up directly; a value that isn't
+        listed leaves the selection alone, as in Edisyn. */
+    static class PeakChooser extends Chooser
+        {
+        final int[] values;     // null while Chooser's constructor runs
+
+        PeakChooser(String caption, Synth synth, String key, String[] labels, int[] values)
+            {
+            super(caption, synth, key, labels, values);
+            this.values = values.clone();
+            }
+
+        int indexOf(int value)
+            {
+            for (int i = 0; i < values.length; i++) if (values[i] == value) return i;
+            return -1;
+            }
+
+        public void update(String key, Model model)
+            {
+            if (values == null || getCombo() == null) { super.update(key, model); return; }
+            int i = indexOf(getState());
+            if (i >= 0 && getCombo().getSelectedIndex() != i)
+                {
+                setCallActionListener(false);
+                getCombo().setSelectedIndex(i);
+                setCallActionListener(true);
+                }
+            }
+
+        public String map(int value)
+            {
+            if (values == null) return super.map(value);
+            int i = indexOf(value);
+            return i >= 0 ? getElement(i) : "#" + value;
+            }
         }
 
     static String[] splitCaption(String caption)
