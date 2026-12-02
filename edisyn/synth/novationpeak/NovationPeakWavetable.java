@@ -18,10 +18,12 @@ import javax.swing.*;
 
 /**
    An editor for the Novation Peak's user wavetables (firmware 2.1.0.8): ten tables of five
-   waves, each wave a spectrum of harmonics 1-127. A companion to {@link NovationPeak}.
+   waves, each wave a spectrum of harmonics 1-128. A companion to {@link NovationPeak}.
 
    <p><b>Parameters.</b> Each harmonic of each wave has a level (0-360: 0 is off, then 0.25 dB
    steps up to a magnitude of 8191·√2) and a phase (0-359 degrees); each wave has a DC value.
+   Harmonic 128 is the Nyquist of the Peak's 256-sample cycle: only its cosine part plays, so it
+   sounds as level·cos(phase), is read with phase 0 or 180, and mutation keeps its phase there.
    Every wave is normalised when it is sent, as Components and peak-editor do (see
    {@link PeakWave#fromSpectrum}), so levels are relative and no edit or mutation can make the
    Peak wrap. A table read from the Peak and sent back can therefore differ by rounding.
@@ -42,7 +44,7 @@ import javax.swing.*;
 */
 public class NovationPeakWavetable extends Synth
     {
-    static final int HARMONICS = 127;                       // edited: 1..127 (128 is dropped)
+    static final int HARMONICS = 128;                       // edited: 1..128 (all the Peak plays)
     static final int WAVES = PeakWave.WAVES;
     static final int UPLOAD_GAP_MS = 50;                    // between upload messages, as ops::putTableWithBackup
     static final int EDIT_DEBOUNCE_MS = 250;
@@ -53,6 +55,7 @@ public class NovationPeakWavetable extends Synth
     static final String PREF_AUDITION = "PeakAuditionTable";
     static final String PREF_FOLDER = "PeakEditorFolder";
     static final String PREF_EXCLUSIONS = "PeakWavetableExclusionsApplied";
+    static final String PREF_EXCLUSIONS_H128 = "PeakWavetableH128ExclusionApplied";   // harmonic 128 added 2026-12-02
 
     static final String WRITE_REFUSED_TITLE = "Writing tables is disabled here";
     static final String WRITE_REFUSED_TEXT =
@@ -138,6 +141,17 @@ public class NovationPeakWavetable extends Synth
             mutationMap.sync();
             if (!testMode) setLastX("1", PREF_EXCLUSIONS, getSynthClassName(), true);
             }
+        // Harmonic 128's phase keys are newer than the first-time exclusions: leave them out of
+        // mutation once too, where the exclusions were applied before they existed.
+        if (!testMode && getLastX(PREF_EXCLUSIONS_H128, getSynthClassName(), true) == null)
+            {
+            if (!apply)
+                {
+                for (int w = 1; w <= WAVES; w++) mutationMap.setFree(phaseKey(w, HARMONICS), false, false);
+                mutationMap.sync();
+                }
+            setLastX("1", PREF_EXCLUSIONS_H128, getSynthClassName(), true);
+            }
 
         loadDefaults();
         }
@@ -201,6 +215,7 @@ public class NovationPeakWavetable extends Synth
             for (int h = 1; h <= HARMONICS; h++)
                 {
                 int re = c.re[h - 1], im = c.im[h - 1];
+                if (h == HARMONICS) im = 0;                     // im_128 is silent (sin πn = 0)
                 model.set(levelKey(w, h), PeakWave.levelOf(Math.hypot(re, im)));
                 model.set(phaseKey(w, h), PeakWave.phaseOf(re, im));
                 }
@@ -652,6 +667,8 @@ public class NovationPeakWavetable extends Synth
             {
             if (key.equals("name")) return old;
             if (!exists(key) || isString(key)) return old;
+            if (key.endsWith("h" + HARMONICS + "phase"))      // only cos(phase) plays: keep it 0 or 180
+                return Math.cos(Math.toRadians(current)) >= 0.0 ? 0 : 180;
             return Math.max(getMin(key), Math.min(getMax(key), current));
             }
         }
@@ -853,7 +870,7 @@ public class NovationPeakWavetable extends Synth
             String[] levels = new String[HARMONICS], phases = new String[HARMONICS];
             for (int h = 1; h <= HARMONICS; h++) { levels[h - 1] = levelKey(w, h); phases[h - 1] = phaseKey(w, h); }
             col.add(new WaveViews.HarmonicBars(this, levels, 0, PeakWave.LEVEL_MAX, "Level (drag to draw; 0.25 dB per step)", 760, 150));
-            col.add(new WaveViews.HarmonicBars(this, phases, 0, 359, "Phase (degrees)", 760, 90));
+            col.add(new WaveViews.HarmonicBars(this, phases, 0, 359, "Phase (degrees; harmonic 128 plays as level × cos phase: use 0 or 180)", 760, 90));
             HBox dials = new HBox();
             for (int h = 1; h <= 16; h++)
                 dials.add(new LabelledDial("H" + h, this, levelKey(w, h), Style.COLOR_A(), 0, PeakWave.LEVEL_MAX, 0));

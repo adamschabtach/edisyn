@@ -2,8 +2,10 @@
 <h1>Novation Peak [Wavetable]</h1>
 <h2>Firmware 2.1.0.8 &middot; user wavetables 1&ndash;10</h2>
 <p>An editor for the Peak's ten user wavetables. Each table has five waves; each wave is
-harmonics 1&ndash;127, each with a <b>level</b> (0 is off, then 0.25&nbsp;dB steps) and a
-<b>phase</b> (degrees), plus a DC value. Draw levels on the Wave tabs, or use the dials for
+harmonics 1&ndash;128, each with a <b>level</b> (0 is off, then 0.25&nbsp;dB steps) and a
+<b>phase</b> (degrees), plus a DC value. Harmonic 128 is the highest the Peak's 256-sample cycle
+holds: only its cosine part plays, so it sounds as level &times; cos(phase); keep its phase at
+0 or 180 (mutation does). Draw levels on the Wave tabs, or use the dials for
 harmonics 1&ndash;16. Every wave is normalised when it is sent (as Components does), so levels
 are relative and nothing you do can make the Peak's oscillator wrap.</p>
 

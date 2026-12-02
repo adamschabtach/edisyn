@@ -231,7 +231,7 @@ public class WavetableHarness
             for (int w = 0; w < PeakWave.WAVES; w++)
                 {
                 PeakWave.Coefficients o = PeakWave.decode(original.waves[w]);
-                o.re[127] = o.im[127] = 0;                  // harmonic 128 is dropped on purpose
+                o.im[127] = 0;                              // silent at 256 samples; written as 0
                 PeakWave.Coefficients e = PeakWave.decode(sent.waves[w]);
                 check(PeakWave.renderedPeak(e) <= PeakWave.SAFE_PEAK, where + " wave " + (w + 1) + ": emitted peak " + PeakWave.renderedPeak(e));
                 double[] ro = PeakWave.render(o), re = PeakWave.render(e);
@@ -477,6 +477,39 @@ public class WavetableHarness
                 }
             }
         check(pool.get(0) instanceof NovationPeakWavetable.WavetableModel, "model copies keep the mutation hook");
+
+        // Harmonic 128 is kept: it plays as level × cos(phase); im_128 is always written as 0.
+        int H = NovationPeakWavetable.HARMONICS;
+        check(H == PeakWave.HARMONICS, "every harmonic the payload holds is editable");
+        Model hm = synth.getModel().copy();
+        for (int w = 1; w <= PeakWave.WAVES; w++)
+            for (int h = 1; h <= H; h++) hm.set(NovationPeakWavetable.levelKey(w, h), 0);
+        hm.set(NovationPeakWavetable.levelKey(1, H), 300);
+        int[] expectSign = { 1, -1, 0 };
+        int[] phases = { 0, 180, 90 };
+        for (int i = 0; i < phases.length; i++)
+            {
+            hm.set(NovationPeakWavetable.phaseKey(1, H), phases[i]);
+            PeakWave.Coefficients hc = NovationPeakWavetable.coefficientsOf(hm, 1);
+            check(Integer.signum(hc.re[H - 1]) == expectSign[i] && hc.im[H - 1] == 0,
+                  "h128 at phase " + phases[i] + ": re " + hc.re[H - 1] + ", im " + hc.im[H - 1]);
+            check(PeakWave.renderedPeak(hc) <= PeakWave.SAFE_PEAK, "h128 alone stays within the safe peak");
+            }
+        NovationPeakWavetable.WavetableModel wm = (NovationPeakWavetable.WavetableModel)pool.get(0);
+        String k128 = NovationPeakWavetable.phaseKey(1, H), k127 = NovationPeakWavetable.phaseKey(1, H - 1);
+        check(wm.reviseMutatedValue(k128, 0, 100) == 180 && wm.reviseMutatedValue(k128, 0, 80) == 0
+              && wm.reviseMutatedValue(k128, 180, 300) == 0 && wm.reviseMutatedValue(k127, 0, 100) == 100,
+              "mutation keeps h128's phase at 0 or 180 and leaves other phases alone");
+        int withH128 = 0;
+        for (Model pm : pool)
+            for (int w = 1; w <= PeakWave.WAVES; w++)
+                {
+                int ph = pm.get(NovationPeakWavetable.phaseKey(w, H), 0);
+                check(ph == 0 || ph == 180, "h128 read with phase " + ph);
+                if (pm.get(NovationPeakWavetable.levelKey(w, H), 0) > 0) withH128++;
+                }
+        check(withH128 > 0, "some backed-up tables have harmonic 128 (e.g. User 7 \"Noisia\", 2026-12-02)");
+        System.out.println("  harmonic 128: present in " + withH128 + " waves of the backed-up tables, kept on the round trip");
 
         String[] ops = { "mutate", "recombine", "crossover", "opposite", "morph" };
         String[] all = synth.getModel().getKeys();

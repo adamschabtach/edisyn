@@ -399,13 +399,14 @@ public final class PeakWave
         }
 
     /** Scales a spectrum as far as both limits allow and rounds it, exactly as
-        coefficientsFromSpectrum does: harmonic 128 is dropped; the gain is the largest that keeps the
+        coefficientsFromSpectrum does: every harmonic is kept, but im_128 (silent at 256 samples)
+        is written as 0; the gain is the largest that keeps the
         rendered peak at or below target and every value within ±8191; it then steps down by
         0.9999 until the rounded result fits. A silent spectrum gives all zeros. */
     public static Coefficients fromSpectrum(double dc, double[] reIn, double[] imIn, double target)
         {
         double[] re = Arrays.copyOf(reIn, HARMONICS), im = Arrays.copyOf(imIn, HARMONICS);
-        re[HARMONICS - 1] = im[HARMONICS - 1] = 0.0;
+        im[HARMONICS - 1] = 0.0;
 
         double p = peakOf(render(dc, re, im));
         if (p < 1e-12) return new Coefficients();
