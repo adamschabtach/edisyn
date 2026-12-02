@@ -1421,16 +1421,13 @@ public class Library extends AbstractTableModel
                 else return;
                 }
             }
-        else if (synth.getSupportsPatchWrites())
+        else
             {
+            // Saving to a file needs no writes: save the bank as a range of patches, as
+            // Save Selected Patches and Save All Patches do (also for synths without patch writes).
             int bankSize = synth.getValidBankSize(bank);
             if (bankSize == -1) bankSize = getBankSize();
             saveRange(bank, 0, bankSize);
-            }
-        else
-            {
-            // this should never happen
-            synth.showSimpleError("Not Supported", "Edisyn cannot save banks of this type to a file.");
             }
         }    
 

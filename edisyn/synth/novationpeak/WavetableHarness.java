@@ -67,6 +67,15 @@ public class WavetableHarness
         check(synth.getModel().get("name", "").equals("Sine   "), "init table loaded (name '" + synth.getModel().get("name", "") + "')");
         check(PeakWave.isDefaultTable(synth.tableOf(synth.getModel(), 9)), "init table is the default sine, byte for byte");
 
+        // The Shape hint on each Wave tab agrees with the measured crossfade the preview uses.
+        for (int w = 1; w <= PeakWave.WAVES; w++)
+            {
+            double[] weights = WaveViews.shapeWeights(NovationPeakWavetable.shapeAlone(w));
+            double expected = w < PeakWave.WAVES ? 1.0 : 31.0 / 32.0;
+            check(Math.abs(weights[w - 1] - expected) < 1e-12, "wave " + w + " is " + expected + " of the sound at Shape " + NovationPeakWavetable.shapeAlone(w));
+            check(NovationPeakWavetable.shapeHint(w).contains("Shape " + NovationPeakWavetable.shapeAlone(w)), "wave " + w + " hint names Shape " + NovationPeakWavetable.shapeAlone(w));
+            }
+
         int vectors = codec(repo.resolve("tests/fixtures/edisyn/wave_vectors.json"));
         System.out.println("codec: " + vectors + " cases match peak-editor exactly");
         List<Model> pool = new ArrayList<>();

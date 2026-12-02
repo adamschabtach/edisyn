@@ -503,6 +503,19 @@ public class NovationPeakWavetable extends Synth
         }
 
     // ======================================================================================
+    // Shape: which Osc Shape value plays a wave (measured: wave k is alone at 32·(k−1); 127 is
+    // 31/32 wave 5 and 1/32 wave 4, so wave 5 is never quite alone). The Init Patch's Shape of
+    // 64 plays wave 3, so an edit to wave 1 is silent there.
+
+    static int shapeAlone(int wave) { return Math.min(127, 32 * (wave - 1)); }
+
+    static String shapeHint(int wave)
+        {
+        if (wave == WAVES) return "<html>Heard at Osc Shape 127<br>(31/32 wave 5, 1/32 wave 4)</html>";
+        return "<html>Heard alone at<br>Osc Shape " + shapeAlone(wave) + "</html>";
+        }
+
+    // ======================================================================================
     // Sending
 
     public Object[] emitAll(Model tempModel, boolean toWorkingMemory, boolean toFile)
@@ -799,7 +812,7 @@ public class NovationPeakWavetable extends Synth
         Category waves = new Category(this, "Waves", Style.COLOR_A());
         VBox wavesColumn = new VBox();
         HBox thumbs = new HBox();
-        for (int w = 1; w <= WAVES; w++) thumbs.add(new WaveViews.WaveView(this, w, 150, 90, "Wave " + w));
+        for (int w = 1; w <= WAVES; w++) thumbs.add(new WaveViews.WaveView(this, w, 150, 90, "Wave " + w + " (Shape " + shapeAlone(w) + ")"));
         wavesColumn.add(thumbs);
         WaveViews.ShapeView shapeView = new WaveViews.ShapeView(this, 760, 160);
         JSlider shape = new JSlider(0, 127, 0);
@@ -832,6 +845,10 @@ public class NovationPeakWavetable extends Synth
                 public boolean isSymmetric() { return true; }
                 };
             top.add(dc);
+            JLabel hint = new JLabel(shapeHint(w));
+            hint.setFont(Style.SMALL_FONT());
+            hint.setForeground(Style.TEXT_COLOR());
+            top.add(hint);
             col.add(top);
             String[] levels = new String[HARMONICS], phases = new String[HARMONICS];
             for (int h = 1; h <= HARMONICS; h++) { levels[h - 1] = levelKey(w, h); phases[h - 1] = phaseKey(w, h); }
