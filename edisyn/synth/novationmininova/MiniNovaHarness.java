@@ -10,6 +10,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import javax.swing.SwingUtilities;
 import javax.sound.midi.*;
 
 /**
@@ -354,6 +355,29 @@ public class MiniNovaHarness
         check(edited[324] == 77 && (edited[325] & 1) == 1, "edited arp settings are sent with the arp flag set");
         synth.parse(a001, true);
         check(Arrays.equals(Arrays.copyOfRange(synth.emit(synth.getModel(), false, true), 324, 327), new byte[3]), "an unedited 00 00 00 patch keeps its flag clear");
+        Model am = synth.getModel();
+        boolean allSteps = true;
+        for (int st = 1; st <= 8; st++) allSteps &= am.get("arpstep" + st, 0) == 1;
+        check(am.get("arpswing", 0) == 50 && am.get("arplength", 0) == 7 && allSteps && am.get("arpflag", 1) == 0,
+            "a patch with the arp flag clear shows the defaults it plays with (Swing 50, Length 8, all steps)");
+        am.set("arpstep3", 0);
+        byte[] stepOff = synth.emit(am, true, false);
+        check(stepOff[324] == 0x32 && stepOff[325] == 0x2F && stepOff[326] == 0x7D, "one step changed from the defaults: the rest stay defaults, flag set");
+
+        // Edisyn's send at the end of a batch download is skipped; other sends aren't.
+        synth.parse(a001, true);
+        synth.setSendMIDI(true);
+        sent.clear();
+        synth.batchSeen = true;
+        SwingUtilities.invokeAndWait(() -> { synth.updateTitle(); synth.sendAllParametersInternal(); });
+        check(sent.isEmpty(), "the send right after a batch download is skipped");
+        SwingUtilities.invokeAndWait(() -> { });
+        check(!synth.skipNextSendAll, "the skip lasts only for the send that follows at once");
+        SwingUtilities.invokeAndWait(() -> { synth.updateTitle(); synth.sendAllParametersInternal(); });
+        check(sent.size() == 1 && ((byte[])sent.get(0)).length == NovationMiniNova.PATCH_LENGTH, "without a batch download the send goes out");
+        synth.setSendMIDI(false);
+        synth.pendingVerify = null;
+        sent.clear();
         NovationMiniNova.testDialogs.clear();
         synth.warnedProtect = false;
         synth.parse(a000, true);

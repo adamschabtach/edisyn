@@ -444,6 +444,18 @@ public class NovationMiniNova extends Synth
                 }
             }
 
+        // A patch with the arp flag clear and 00 00 00 at 324-326 plays with the defaults 32 2F 7F
+        // (Swing 50, Length 8, all steps on): show those. buildPatch writes 00 00 00 back while they
+        // are unchanged, so the patch still round-trips byte for byte.
+        if (model.get("arpflag", 1) == 0 && data[ARP_FILL_OFFSET] == 0 && data[ARP_FILL_OFFSET + 1] == 0 && data[ARP_FILL_OFFSET + 2] == 0)
+            {
+            model.set("arpswing", ARP_FILL_LOADED[0]);
+            model.set("arplength", (ARP_FILL_LOADED[1] & ARP_LENGTH_MASK) >> 1);
+            for (int s = 1; s <= 8; s++) model.set("arpstep" + s, 1);
+            }
+
+        if (isBatchDownloading()) batchSeen = true;
+
         // No revise(): stored values outside the chart range (Arp Swing 0 in 313 patches, ...) must
         // survive so the patch round-trips byte for byte.
         return PARSE_SUCCEEDED;
@@ -519,9 +531,16 @@ public class NovationMiniNova extends Synth
                     d[p.offset] = (byte)(v & 0x7F);
                 }
             }
-        // Arp settings that aren't all zero are only used with the arp flag set (see ARP_FLAG_OFFSET).
-        // Every stored patch already follows this, so it changes no loaded patch, only edited ones.
-        if ((d[ARP_FILL_OFFSET] | d[ARP_FILL_OFFSET + 1] | d[ARP_FILL_OFFSET + 2]) != 0) d[ARP_FLAG_OFFSET] |= 1;
+        // The arp flag (see ARP_FLAG_OFFSET). With it clear, parse() showed the defaults the synth
+        // plays: still unchanged, they go back as the stored 00 00 00; changed, they are sent with the
+        // flag set, or the synth would replace them. Every stored patch follows this rule already.
+        if ((d[ARP_FLAG_OFFSET] & 1) == 0)
+            {
+            boolean defaults = d[ARP_FILL_OFFSET] == ARP_FILL_LOADED[0]
+                && d[ARP_FLAG_OFFSET] == (ARP_FILL_LOADED[1] & ~1) && d[ARP_FILL_OFFSET + 2] == ARP_FILL_LOADED[2];
+            if (defaults) d[ARP_FILL_OFFSET] = d[ARP_FLAG_OFFSET] = d[ARP_FILL_OFFSET + 2] = 0;
+            else if ((d[ARP_FILL_OFFSET] | d[ARP_FLAG_OFFSET] | d[ARP_FILL_OFFSET + 2]) != 0) d[ARP_FLAG_OFFSET] |= 1;
+            }
         d[PATCH_LENGTH - 1] = (byte)0xF7;
         return d;
         }
@@ -649,6 +668,33 @@ public class NovationMiniNova extends Synth
         }
 
     public boolean getSendsAllParametersAsDump() { return true; }
+
+    // When a batch download to files ends, Edisyn sends the last patch it downloaded to the synth
+    // (Synth.stopBatchDownload: updateTitle(), then sendAllParameters()). A download shouldn't change
+    // the sound (milestone 5, decided 2026-12-03), so that one send is skipped.
+    boolean batchSeen = false, skipNextSendAll = false;
+
+    public void updateTitle()
+        {
+        super.updateTitle();
+        if (batchSeen && !isBatchDownloading())
+            {
+            batchSeen = false;
+            skipNextSendAll = true;
+            SwingUtilities.invokeLater(() -> skipNextSendAll = false);   // only the send that follows at once
+            }
+        }
+
+    protected boolean sendAllParametersInternal()
+        {
+        if (skipNextSendAll)
+            {
+            skipNextSendAll = false;
+            logTraffic("SKIPPED the send after a batch download", null);
+            return false;
+            }
+        return super.sendAllParametersInternal();
+        }
     public int getPauseAfterSendAllParameters() { return 100; }
 
     // ======================================================================================

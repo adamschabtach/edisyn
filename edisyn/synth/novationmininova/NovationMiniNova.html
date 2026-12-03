@@ -37,6 +37,13 @@ as a whole patch a moment after you stop changing them, which needs Memory Prote
 loaded; the TEMPO knob sets the running tempo.
 <li>Saved files hold one patch in the edit-buffer form, the same form the MiniNova sends for
 DmpCrPch.
+<li><b>Arp Swing, Length and steps</b>: most factory patches don't store them, and the MiniNova
+plays them with Swing 50, Length 8 and all steps on. The editor shows those values. Once you
+change one, the patch carries its own arp settings.
+<li>With an <b>Arp Pattern</b> above 0, the MiniNova uses Arp Length 8 when a whole patch is
+sent to it, whatever the Length shown here.
+<li><b>Batch Download</b> doesn't send the last downloaded patch to the MiniNova when it ends,
+as Edisyn otherwise would: downloading never changes the sound.
 </ul>
 </body>
 </html>
