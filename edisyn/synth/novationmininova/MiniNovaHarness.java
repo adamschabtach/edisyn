@@ -529,10 +529,28 @@ public class MiniNovaHarness
         check(pool.get(0) instanceof NovationMiniNova.MiniNovaModel, "model copies keep the MiniNova mutation hook");
         System.out.println("  " + mutationKeys.length + " mutation keys by default");
 
+        // Each guard kind, directly.
+        Model gm = pool.get(0).copy();
+        for (String k : new String[] { "mixerosc1level", "mixerosc2level", "mixerosc3level", "mixerringmodlevel13", "mixerringmodlevel23", "mixernoiselevel" })
+            gm.set(k, 0);
+        check(gm.reviseMutatedValue("mixerosc2level", 0, 10) == 40, "any_at_least: with every source silent, a mutated level is raised to 40");
+        gm.set("mixerosc3level", 90);
+        check(gm.reviseMutatedValue("mixerosc2level", 0, 10) == 10, "any_at_least: with another source audible, the value stands");
+        gm.set("envelope1decay", 5);
+        check(gm.reviseMutatedValue("envelope1sustain", 100, 3) == 20, "any_at_least: amp sustain and decay can't both fall below 20");
+        check(gm.reviseMutatedValue("delay1feedback", 60, 127) == 110 && gm.reviseMutatedValue("delay2feedback", 60, 100) == 100, "at_most: delay feedback capped at 110");
+        check(gm.reviseMutatedValue("fxfeedback", 0, 90) == 40, "at_most: FX feedback capped at 40");
+        check(gm.reviseMutatedValue("distortion1level", 64, 82) == 70, "at_most: distortion level capped at +6 dB");
+        gm.set("filter1resonance", 120); gm.set("filter1drive", 100); gm.set("filter2resonance", 50);
+        check(gm.reviseMutatedValue("filter2drive", 0, 100) == 30, "sum_at_most: filter resonance + drive kept to 300");
+        gm.set("filter2resonance", 127);
+        check(gm.reviseMutatedValue("filter2drive", 0, 100) == 0, "sum_at_most: already over the limit, the mutated value drops to its minimum");
+
         String[] ops = { "mutate", "recombine", "crossover", "opposite", "morph" };
         for (String op : ops)
             {
             int changed = 0, lockedSeen = 0;
+            int[] guardHits = new int[NovationMiniNovaParams.GUARD_KINDS.length];
             for (int round = 0; round < 1000; round++)
                 {
                 Model before = pool.get(r.nextInt(pool.size()));
@@ -565,8 +583,39 @@ public class MiniNovaHarness
                 for (int g = 0; g < NovationMiniNovaParams.GUARD_KINDS.length; g++)
                     {
                     String[] keys = NovationMiniNovaParams.GUARD_KEYS[g];
+                    int limit = NovationMiniNovaParams.GUARD_LIMITS[g];
+                    boolean touched = false;
+                    int maxAfter = Integer.MIN_VALUE, sumBefore = 0, sumAfter = 0;
+                    for (String k : keys)
+                        {
+                        if (before.get(k, 0) != m.get(k, 0)) touched = true;
+                        maxAfter = Math.max(maxAfter, m.get(k, 0));
+                        sumBefore += before.get(k, 0);
+                        sumAfter += m.get(k, 0);
+                        }
+                    switch (NovationMiniNovaParams.GUARD_KINDS[g])
+                        {
+                        case NovationMiniNovaParams.GUARD_ANY_AT_LEAST:
+                            // Whenever the operation changed one of the keys, one of them ends at or above the limit.
+                            if (touched) { guardHits[g]++; check(maxAfter >= limit, op + ": " + Arrays.toString(keys) + " all below " + limit); }
+                            continue;
+                        case NovationMiniNovaParams.GUARD_AT_MOST:
+                            for (String k : keys)
+                                if (before.get(k, 0) != m.get(k, 0))
+                                    {
+                                    guardHits[g]++;
+                                    check(m.get(k, 0) <= limit, op + ": " + k + " = " + m.get(k, 0) + " above its cap " + limit);
+                                    }
+                            continue;
+                        case NovationMiniNovaParams.GUARD_SUM_AT_MOST:
+                            // A sum already over the limit may stay there, but never grows.
+                            if (touched) { guardHits[g]++; check(sumAfter <= Math.max(limit, sumBefore), op + ": " + Arrays.toString(keys) + " sum " + sumBefore + " -> " + sumAfter + " over " + limit); }
+                            continue;
+                        default:
+                            break;
+                        }
                     int[] locked = NovationMiniNovaParams.GUARD_VALUES[g];
-                    int neutral = NovationMiniNovaParams.GUARD_LIMITS[g];
+                    int neutral = limit;
                     boolean liveBefore = NovationMiniNova.MiniNovaModel.contains(locked, before.get(keys[1], -1)) && before.get(keys[0], 0) != neutral;
                     boolean liveAfter = NovationMiniNova.MiniNovaModel.contains(locked, m.get(keys[1], -1)) && m.get(keys[0], 0) != neutral;
                     if (liveBefore) lockedSeen++;
@@ -578,7 +627,14 @@ public class MiniNovaHarness
                 for (int i = 0; i < NovationMiniNova.NAME_LENGTH; i++)
                     check(m.get(NovationMiniNova.nameByteKey(i), 0) == before.get(NovationMiniNova.nameByteKey(i), 0), op + ": a name byte changed");
                 }
-            System.out.println("  " + op + ": " + changed + " values changed in 1000 rounds; " + lockedSeen + " pitch routings met and kept");
+            System.out.println("  " + op + ": " + changed + " values changed in 1000 rounds; " + lockedSeen + " pitch routings met and kept; guards met "
+                + Arrays.toString(Arrays.copyOf(guardHits, 6)));
+            // Recombine, crossover and morph take values from factory patches, where FX feedback is
+            // almost always 0; mutate and opposite change every key, so they must meet every guard.
+            if (op.equals("mutate") || op.equals("opposite"))
+            for (int g = 0; g < NovationMiniNovaParams.GUARD_KINDS.length; g++)
+                if (NovationMiniNovaParams.GUARD_KINDS[g] != NovationMiniNovaParams.GUARD_ROUTE_LOCK)
+                    check(guardHits[g] > 0, op + " never touched the keys of guard " + g + " " + Arrays.toString(NovationMiniNovaParams.GUARD_KEYS[g]));
             check(changed > 1000, op + " changed almost nothing");
             }
         }

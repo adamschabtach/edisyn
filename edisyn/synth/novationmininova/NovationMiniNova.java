@@ -888,21 +888,49 @@ public class NovationMiniNova extends Synth
                 v = best;
                 }
 
+            // The guards from policy.py, as in the Peak editor: silence and extreme guards first, then
+            // the pitch route locks.
             for (int g = 0; g < NovationMiniNovaParams.GUARD_KINDS.length; g++)
                 {
-                if (NovationMiniNovaParams.GUARD_KINDS[g] != NovationMiniNovaParams.GUARD_ROUTE_LOCK) continue;
-                String[] keys = NovationMiniNovaParams.GUARD_KEYS[g];      // depth, destination, sources
+                String[] keys = NovationMiniNovaParams.GUARD_KEYS[g];
                 if (!Arrays.asList(keys).contains(key)) continue;
-                int neutralDepth = NovationMiniNovaParams.GUARD_LIMITS[g];
-                int[] locked = NovationMiniNovaParams.GUARD_VALUES[g];
-                boolean neutral = get(keys[0], neutralDepth) == neutralDepth;
-                if (key.equals(keys[1]))
+                int limit = NovationMiniNovaParams.GUARD_LIMITS[g];
+                switch (NovationMiniNovaParams.GUARD_KINDS[g])
                     {
-                    if (v != old && !neutral && (contains(locked, old) || contains(locked, v))) v = old;
-                    }
-                else if (contains(locked, get(keys[1], -1)))
-                    {
-                    if (key.equals(keys[0]) || !neutral) v = old;
+                    case NovationMiniNovaParams.GUARD_ANY_AT_LEAST:
+                        {
+                        // One of the keys stays at or above the limit (a sound source, the amp envelope).
+                        boolean ok = v >= limit;
+                        for (String k : keys) if (!k.equals(key) && get(k, 0) >= limit) ok = true;
+                        if (!ok) v = Math.min(limit, p.chartMax);
+                        break;
+                        }
+                    case NovationMiniNovaParams.GUARD_AT_MOST:
+                        v = Math.min(v, limit);
+                        break;
+                    case NovationMiniNovaParams.GUARD_SUM_AT_MOST:
+                        {
+                        int others = 0;
+                        for (String k : keys) if (!k.equals(key)) others += get(k, 0);
+                        if (others + v > limit) v = Math.max(p.chartMin, limit - others);
+                        break;
+                        }
+                    case NovationMiniNovaParams.GUARD_ROUTE_LOCK:
+                        {
+                        // keys: depth, destination, sources. A routing to a pitch destination is never
+                        // created, changed or removed by mutation; limit is the neutral depth.
+                        int[] locked = NovationMiniNovaParams.GUARD_VALUES[g];
+                        boolean neutral = get(keys[0], limit) == limit;
+                        if (key.equals(keys[1]))
+                            {
+                            if (v != old && !neutral && (contains(locked, old) || contains(locked, v))) v = old;
+                            }
+                        else if (contains(locked, get(keys[1], -1)))
+                            {
+                            if (key.equals(keys[0]) || !neutral) v = old;
+                            }
+                        break;
+                        }
                     }
                 }
             return v;

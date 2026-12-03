@@ -15,7 +15,7 @@ final class NovationMiniNovaParams
     static final int KIND_U7 = 0, KIND_U14 = 1, KIND_BITS = 2;
     static final int ROUTE_NONE = 0, ROUTE_CC = 1, ROUTE_NRPN = 2, ROUTE_NRPN14 = 3, ROUTE_NRPN_MAP = 4, ROUTE_DUMP = 5;
     static final int WIDGET_DIAL = 0, WIDGET_CHOOSER = 1, WIDGET_CHECK = 2;
-    static final int GUARD_ROUTE_LOCK = 0;
+    static final int GUARD_ROUTE_LOCK = 0, GUARD_ANY_AT_LEAST = 1, GUARD_AT_MOST = 2, GUARD_SUM_AT_MOST = 3;
 
     /** One patch parameter: a whole byte (u7), a byte pair (u14, MSB first) or a bit field of a packed
         byte. Offsets are absolute message offsets (F0 = 0). Values are stored values; the display
@@ -172,11 +172,46 @@ final class NovationMiniNovaParams
     static final int[] M33 = { 1, 2, 3, 4, 5, 6, 7, 8 };
     static final int[] M34 = { 0, 127 };
 
-    /** Exploration guards (tools/mininova-gen/policy.py). GUARD_ROUTE_LOCK keys: depth,
-        destination, sources; LIMITS: the neutral depth; VALUES: the locked destinations. */
-    static final int[] GUARD_KINDS = { GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK };
+    /** Exploration guards (tools/mininova-gen/policy.py), applied in this order. ANY_AT_LEAST,
+        AT_MOST, SUM_AT_MOST: LIMITS is the limit. ROUTE_LOCK keys: depth, destination, sources;
+        LIMITS: the neutral depth; VALUES: the locked destinations. */
+    static final int[] GUARD_KINDS =
+        {
+        GUARD_ANY_AT_LEAST,
+        GUARD_ANY_AT_LEAST,
+        GUARD_AT_MOST,
+        GUARD_AT_MOST,
+        GUARD_AT_MOST,
+        GUARD_SUM_AT_MOST,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        GUARD_ROUTE_LOCK,
+        };
     static final String[][] GUARD_KEYS =
         {
+        { "mixerosc1level", "mixerosc2level", "mixerosc3level", "mixerringmodlevel13", "mixerringmodlevel23", "mixernoiselevel" },
+        { "envelope1sustain", "envelope1decay" },
+        { "delay1feedback", "delay2feedback" },
+        { "fxfeedback" },
+        { "distortion1level", "distortion2level" },
+        { "filter1resonance", "filter1drive", "filter2resonance", "filter2drive" },
         { "modmatrix1depth", "modmatrix1destination", "modmatrix1source1", "modmatrix1source2" },
         { "modmatrix2depth", "modmatrix2destination", "modmatrix2source1", "modmatrix2source2" },
         { "modmatrix3depth", "modmatrix3destination", "modmatrix3source1", "modmatrix3source2" },
@@ -198,9 +233,15 @@ final class NovationMiniNovaParams
         { "modmatrix19depth", "modmatrix19destination", "modmatrix19source1", "modmatrix19source2" },
         { "modmatrix20depth", "modmatrix20destination", "modmatrix20source1", "modmatrix20source2" },
         };
-    static final int[] GUARD_LIMITS = { 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64 };
+    static final int[] GUARD_LIMITS = { 40, 20, 110, 40, 70, 300, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64 };
     static final int[][] GUARD_VALUES =
         {
+        {  },
+        {  },
+        {  },
+        {  },
+        {  },
+        {  },
         { 0, 1, 2, 3, 69 },
         { 0, 1, 2, 3, 69 },
         { 0, 1, 2, 3, 69 },
