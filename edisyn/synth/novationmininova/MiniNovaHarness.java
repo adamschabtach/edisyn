@@ -134,24 +134,30 @@ public class MiniNovaHarness
         msgs.addAll(patchMessages(repo.resolve("backups")));
         check(msgs.size() >= 2500, "found " + msgs.size() + " patch messages");
 
-        int n = 0;
+        int n = 0, flagFixes = 0;
         for (byte[] m : msgs)
             {
             String where = (m[7] == 1 ? NovationMiniNova.BANKS[m[11] - 1] + String.format("%03d", m[12]) : "edit buffer") + " msg " + n;
             check(NovationMiniNovaRec.recognize(m), "recognize " + where);
             check(synth.parse(m, true) == Synth.PARSE_SUCCEEDED, "parse " + where);
             byte[] back = synth.emit(synth.getModel(), false, true);
+            // The one input that breaks the arp-flag rule (325 bit 0 clear with 324-326 not all 0) is
+            // the patch built for the milestone 5 test; the editor sets the flag. Real dumps all follow it.
+            byte[] want = m.clone();
+            boolean flagFixed = (want[325] & 1) == 0 && (want[324] | want[325] | want[326]) != 0;
+            if (flagFixed) { want[325] |= 1; flagFixes++; }
             int first = -1;
             for (int i = 0; i < m.length && first < 0; i++)
                 {
                 boolean header = i == 7 || i == 8 || i == 11 || i == 12;
-                if (back == null || (header ? back[i] != 0 : back[i] != m[i])) first = i;
+                if (back == null || (header ? back[i] != 0 : back[i] != want[i])) first = i;
                 }
             check(first < 0, "round trip " + where + ": first difference at byte " + first);
             byte[] s1 = synth.emit(synth.getModel(), true, false);
             check(NovationMiniNova.sysexRefusal(s1) == null, "the S1 form of " + where + " passes the guard: " + NovationMiniNova.sysexRefusal(s1));
             n++;
             }
+        check(flagFixes <= 1, "only the milestone 5 test patch breaks the arp-flag rule (" + flagFixes + ")");
 
         // An edited name is written as edited, padded to 16.
         synth.parse(msgs.get(0), true);
@@ -318,6 +324,39 @@ public class MiniNovaHarness
         byte[] accepted = with(synth.pendingVerify, 8, 0x21);
         check(synth.parse(accepted, false) == Synth.PARSE_IGNORE, "the matching reply is ignored, not loaded");
         check(synth.pendingVerify == null && NovationMiniNova.testDialogs.isEmpty(), "a matching reply clears the check without a dialog");
+
+        // A patch storing 00 00 00 at 324-326 comes back with the synth's defaults 32 2F 7F: loaded.
+        byte[] stored = Files.readAllBytes(repo.resolve("backups/20261203-144609975-backup-before-m5/bank-A.syx"));
+        byte[] a001 = Arrays.copyOfRange(stored, NovationMiniNova.PATCH_LENGTH, 2 * NovationMiniNova.PATCH_LENGTH);
+        check(a001[324] == 0 && a001[325] == 0 && a001[326] == 0, "stored A001 has 00 00 00 at 324-326");
+        synth.parse(a001, true);
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        byte[] sentA001 = synth.pendingVerify.clone();
+        byte[] filled = with(with(with(with(sentA001, 8, 0x21), 324, 0x32), 325, 0x2F), 326, 0x7F);
+        check(synth.parse(filled, false) == Synth.PARSE_IGNORE && NovationMiniNova.testDialogs.isEmpty(),
+            "a reply with the Arp defaults filled in at 324-326 counts as loaded, no dialog");
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        synth.parse(with(filled, 100, filled[100] ^ 1), false);
+        check(NovationMiniNova.testDialogs.contains(NovationMiniNova.PROTECT_TITLE), "with the defaults filled in, any other difference still shows the dialog");
+        check(!NovationMiniNova.loadedAsSent(with(filled, 8, 0), with(sentA001, 8, 0x21)), "loadedAsSent: not the other way round");
+        check(!NovationMiniNova.loadedAsSent(sentA001, with(filled, 325, 0x2D)), "loadedAsSent: only exactly 32 2F 7F");
+        byte[] flagOff = with(with(with(sentA001, 324, 0x4D), 325, 0x04), 326, 0x42);
+        check(NovationMiniNova.loadedAsSent(flagOff, filled), "loadedAsSent: arp flag clear, any 324-326 sent, defaults back (milestone 5)");
+        check(!NovationMiniNova.loadedAsSent(with(flagOff, 325, 0x05), filled), "loadedAsSent: arp flag set, the values must come back");
+        byte[] len6 = with(with(with(sentA001, 324, 0x32), 325, 0x2B), 326, 0x7F);
+        check(!NovationMiniNova.loadedAsSent(len6, with(len6, 325, 0x2F)), "loadedAsSent: pattern 0, the length must come back");
+        byte[] len6p14 = with(len6, 322, 14);
+        check(NovationMiniNova.loadedAsSent(len6p14, with(with(len6p14, 325, 0x2F), 8, 0x21)), "loadedAsSent: pattern above 0, length 8 back (milestone 5)");
+        check(!NovationMiniNova.loadedAsSent(len6p14, with(with(len6p14, 325, 0x2F), 326, 0x7E)), "loadedAsSent: pattern above 0, the steps must still come back");
+        synth.parse(a001, true);
+        synth.getModel().set("arpswing", 77);
+        byte[] edited = synth.emit(synth.getModel(), true, false);
+        check(edited[324] == 77 && (edited[325] & 1) == 1, "edited arp settings are sent with the arp flag set");
+        synth.parse(a001, true);
+        check(Arrays.equals(Arrays.copyOfRange(synth.emit(synth.getModel(), false, true), 324, 327), new byte[3]), "an unedited 00 00 00 patch keeps its flag clear");
+        NovationMiniNova.testDialogs.clear();
+        synth.warnedProtect = false;
+        synth.parse(a000, true);
 
         synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
         byte[] refusedReply = with(init, 8, 0x21);

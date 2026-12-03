@@ -114,6 +114,25 @@ public class NovationMiniNova extends Synth
     /** When set, approved outgoing messages are recorded here instead of sent. */
     List<Object> captureOutgoing = null;
 
+    /** Optional session log (java -Dmininova.trafficlog=FILE): every message sent, refused, and each
+        S1 check's outcome, one line each with a timestamp, so an at-synth session can be checked
+        afterwards. Logging only; it sends nothing. */
+    static final String TRAFFIC_LOG = System.getProperty("mininova.trafficlog");
+
+    static synchronized void logTraffic(String what, byte[] bytes)
+        {
+        if (TRAFFIC_LOG == null) return;
+        StringBuilder b = new StringBuilder();
+        b.append(new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new Date())).append(' ').append(what);
+        if (bytes != null)
+            {
+            b.append(' ');
+            for (int i = 0; i < bytes.length; i++) b.append(String.format(i == 0 ? "%02X" : " %02X", bytes[i] & 0xFF));
+            }
+        try (java.io.FileWriter w = new java.io.FileWriter(TRAFFIC_LOG, true)) { w.write(b.append('\n').toString()); }
+        catch (java.io.IOException e) { System.err.println("NovationMiniNova: traffic log: " + e); }
+        }
+
     javax.swing.Timer dumpTimer, verifyTimer, verifyTimeout;
     /** The last S1 sent, until the R1 reply has been compared with it. */
     byte[] pendingVerify = null;
@@ -391,9 +410,10 @@ public class NovationMiniNova extends Synth
         // The reply to the check after an S1: compare, and never load it over the editor's patch.
         if (pendingVerify != null && !fromFile && data[7] == TYPE_EDIT_BUFFER && data[8] == ECHO_R1)
             {
-            boolean same = sameIgnoringEcho(data, pendingVerify);
+            boolean same = loadedAsSent(pendingVerify, data);
             pendingVerify = null;
             verifyTimeout.stop();
+            logTraffic(same ? "CHECK same" : "CHECK different", data);
             if (same) warnedProtect = false;
             else if (!warnedProtect) { warnedProtect = true; showDialog(PROTECT_TITLE, PROTECT_TEXT); }
             return PARSE_IGNORE;
@@ -427,6 +447,38 @@ public class NovationMiniNova extends Synth
         // No revise(): stored values outside the chart range (Arp Swing 0 in 313 patches, ...) must
         // survive so the patch round-trips byte for byte.
         return PARSE_SUCCEEDED;
+        }
+
+    // Bit 0 of byte 325 says the patch carries its own Arp Swing, Length and steps (324-326). When it
+    // is clear (313 of 384 stored patches: all 00 00 00), loading the patch, from the panel or by S1,
+    // puts the defaults 32 2F 7F there instead (confirmed at milestone 5, 2026-12-03, with S1s of
+    // 4D 05 42 kept and 4D 04 42 replaced). mnvsysex.loaded_as_sent has the same rule.
+    static final int ARP_FILL_OFFSET = 324;
+    static final int ARP_FLAG_OFFSET = 325;
+    static final byte[] ARP_FILL_LOADED = { 0x32, 0x2F, 0x7F };
+
+    // With Arp Pattern (322) above 0, loading a patch sets Arp Length (325 bits 1-3, length - 1) to 8;
+    // Swing and steps are kept (milestone 5: patterns 1 and 14 with length 6 came back as 8; Arp Mode
+    // alone didn't). Every stored patch with arp settings uses pattern 0.
+    static final int ARP_PATTERN_OFFSET = 322;
+    static final int ARP_LENGTH_MASK = 0x0E;
+
+    /** What the edit buffer holds after the synth loads patch {@code sent}: the same, except that
+        with the arp flag clear 324-326 become 32 2F 7F, and with Arp Pattern above 0 Arp Length is 8. */
+    static byte[] asLoaded(byte[] sent)
+        {
+        byte[] d = sent.clone();
+        if (d.length != PATCH_LENGTH) return d;
+        if ((d[ARP_FLAG_OFFSET] & 1) == 0) System.arraycopy(ARP_FILL_LOADED, 0, d, ARP_FILL_OFFSET, 3);
+        else if (d[ARP_PATTERN_OFFSET] != 0) d[ARP_FLAG_OFFSET] |= ARP_LENGTH_MASK;
+        return d;
+        }
+
+    /** True if an R1 reply shows the edit buffer holding the patch sent, as the synth loads it
+        ({@link #asLoaded}), apart from byte 8. */
+    static boolean loadedAsSent(byte[] sent, byte[] reply)
+        {
+        return sameIgnoringEcho(sent, reply) || sameIgnoringEcho(asLoaded(sent), reply);
         }
 
     static boolean sameIgnoringEcho(byte[] a, byte[] b)
@@ -467,6 +519,9 @@ public class NovationMiniNova extends Synth
                     d[p.offset] = (byte)(v & 0x7F);
                 }
             }
+        // Arp settings that aren't all zero are only used with the arp flag set (see ARP_FLAG_OFFSET).
+        // Every stored patch already follows this, so it changes no loaded patch, only edited ones.
+        if ((d[ARP_FILL_OFFSET] | d[ARP_FILL_OFFSET + 1] | d[ARP_FILL_OFFSET + 2]) != 0) d[ARP_FLAG_OFFSET] |= 1;
         d[PATCH_LENGTH - 1] = (byte)0xF7;
         return d;
         }
@@ -525,6 +580,7 @@ public class NovationMiniNova extends Synth
         verifyTimeout.stop();
         if (pendingVerify == null) return;
         pendingVerify = null;
+        logTraffic("CHECK no reply", null);
         if (!warnedNoReply) { warnedNoReply = true; showDialog(NO_REPLY_TITLE, NO_REPLY_TEXT); }
         }
 
@@ -867,6 +923,7 @@ public class NovationMiniNova extends Synth
         String line = "NovationMiniNova guard refused " + what + ": " + why;
         refused.add(line);
         System.err.println(line);
+        logTraffic("REFUSED " + what + ": " + why, null);
         }
 
     public boolean tryToSendSysex(byte[] data)
@@ -882,6 +939,7 @@ public class NovationMiniNova extends Synth
             return true;
             }
         boolean sent = super.tryToSendSysex(data);
+        logTraffic(sent ? "OUT" : "OUT-FAILED", data);
         if (sent && s1) noteSentPatch(data);
         return sent;
         }
@@ -898,6 +956,8 @@ public class NovationMiniNova extends Synth
         String why = message instanceof ShortMessage ? shortRefusal((ShortMessage)message) : "not a channel or sysex message";
         if (why != null) { noteRefused(why, "MIDI message"); return false; }
         if (captureOutgoing != null) { captureOutgoing.add(message); return true; }
-        return super.tryToSendMIDI(message);
+        boolean sent = super.tryToSendMIDI(message);
+        logTraffic(sent ? "OUT" : "OUT-FAILED", message.getMessage());
+        return sent;
         }
     }
