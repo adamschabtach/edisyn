@@ -61,6 +61,7 @@ edisyn.synth.maudiovenom.MAudioVenomMulti	M-Audio	M-Audio Venom [Multi]
 edisyn.synth.novationastation.NovationAStation	Novation	Novation A Station
 edisyn.synth.novationbassstation2.NovationBassStation2	Novation	Novation Bass Station II
 edisyn.synth.novationdstation.NovationDStation	Novation	Novation Drumstation / D Station
+edisyn.synth.novationmininova.NovationMiniNova	Novation	Novation MiniNova
 edisyn.synth.novationpeak.NovationPeak	Novation	Novation Peak
 edisyn.synth.novationpeak.NovationPeakWavetable	Novation	Novation Peak [Wavetable]
 edisyn.synth.novationsl.NovationSL	Novation	Novation ReMOTE SL

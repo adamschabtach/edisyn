@@ -1,0 +1,42 @@
+<html><head></head>
+<body>
+<h1>Novation MiniNova</h1>
+<h2>OS 1157</h2>
+
+<p>Written by Adam Schabtach. The patch layout was worked out on a MiniNova running OS 1157:
+every byte of a patch is named, and the parameters were checked by changing them on the panel
+and reading the patch back. The editor's parameter tables are generated from that map.
+Parameters whose position or name isn't confirmed say so in their tooltip and are left out of
+Randomize, hill-climbing and morph.
+
+<h3>This editor never writes to the MiniNova's memory</h3>
+
+<p>It sends only patch requests, the parameters' CC/NRPN messages (as the MiniNova's own panel
+sends them) and whole patches to the edit buffer, which are temporary: the MiniNova treats them
+as unsaved edits. <b>Write to Patch</b> and the librarian's bank writes are disabled. To keep a
+patch, send it to the MiniNova and press <b>SAVE</b> on the synth, or save it to disk.
+
+<h3>Memory Protect</h3>
+
+<p>With <b>Memory Protect</b> On (Menu &gt; Global &gt; Protect, the default) the MiniNova refuses
+whole patches from a computer and shows "Memory Protect!". Knob edits still work. After every
+whole patch it sends, this editor reads the MiniNova's patch back and tells you if it was
+refused. To send whole patches (Send to Current Patch, Randomize, morph, loading files), turn
+Memory Protect off for the session, don't press SAVE unless you mean to, and turn it back on
+afterwards.
+
+<h3>Notes</h3>
+<ul>
+<li>Set Menu &gt; Global &gt; <b>ClkSourc</b> to USB (or MIDI) while editing. With Internal, the
+MiniNova sends MIDI clock, which breaks its replies to patch requests.
+<li>Requesting a stored patch reads it directly by bank and number. No program change is sent,
+so the MiniNova's display does not follow the patch shown here.
+<li>Settings with no CC/NRPN (the patch name, the stored tempo, a few unconfirmed bytes) are sent
+as a whole patch a moment after you stop changing them, which needs Memory Protect off.
+<li><b>Tempo</b> is the value stored in the patch. The MiniNova doesn't apply it when a patch is
+loaded; the TEMPO knob sets the running tempo.
+<li>Saved files hold one patch in the edit-buffer form, the same form the MiniNova sends for
+DmpCrPch.
+</ul>
+</body>
+</html>

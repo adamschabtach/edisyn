@@ -1,0 +1,503 @@
+/***
+    Copyright 2026 by Adam Schabtach
+    Licensed under the Apache License version 2.0
+*/
+
+package edisyn.synth.novationmininova;
+
+import edisyn.*;
+import java.io.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import javax.sound.midi.*;
+
+/**
+   Tests for the Novation MiniNova editor. Not part of Edisyn's UI. Needs a display (Edisyn's
+   panels can't be built headless), though no window is shown.
+
+       java -cp libraries/coremidi4j-1.6.jar:. edisyn.synth.novationmininova.MiniNovaHarness /path/to/mininova-editor
+
+   Checks: the generated tables match the schema; every MiniNova patch in mininova-editor's
+   captures/ and backups/ round-trips; the recognizer; the outbound guard (the same refusals as
+   mnvsysex.Guard) and every send path; the Memory Protect check after an S1; live CC/NRPN
+   against schema/mininova-live-vectors.json (mnvpatch.live_controls, itself checked against
+   the panel's own messages) and following those messages from the panel; choosers. Exit 0 when
+   everything passes.
+*/
+
+public class MiniNovaHarness
+    {
+    static int failures = 0, checks = 0;
+
+    static void check(boolean ok, String what)
+        {
+        checks++;
+        if (!ok)
+            {
+            failures++;
+            if (failures <= 40) System.out.println("FAIL: " + what);
+            }
+        }
+
+    public static void main(String[] args)
+        {
+        try { run(args); }
+        catch (Throwable t) { t.printStackTrace(System.out); System.out.println("MININOVA HARNESS CRASHED"); System.exit(3); }
+        }
+
+    static void run(String[] args) throws Exception
+        {
+        if (args.length != 1) { System.err.println("usage: MiniNovaHarness <mininova-editor dir>"); System.exit(2); }
+        Path repo = Paths.get(args[0]);
+
+        NovationMiniNova.testMode = true;
+        NovationMiniNova synth = new NovationMiniNova();
+        synth.setSendMIDI(false);
+        synth.getUndo().setWillPush(false);
+
+        check(synth.getModel().get("name", "").startsWith("|nitial"), "the Initial Patch is loaded (name '" + synth.getModel().get("name", "") + "')");
+        schema(repo);
+        System.out.println("schema: " + NovationMiniNovaParams.PARAMS.length + " parameters");
+        int patches = roundTrip(synth, repo);
+        System.out.println("round trip: " + patches + " patch messages");
+        recognizer(synth, repo);
+        guard(synth);
+        System.out.println("guard: done");
+        writeGuard(synth);
+        System.out.println("write guard: done");
+        verify(synth, repo);
+        System.out.println("Memory Protect check: done");
+        int vectors = liveVectors(synth, repo.resolve("schema/mininova-live-vectors.json"));
+        System.out.println("live vectors: " + vectors + " cases sent and followed");
+        int shown = choosers(synth);
+        System.out.println("choosers: " + shown + " values shown and picked");
+
+        System.out.println((failures == 0 ? "MININOVA HARNESS OK" : "MININOVA HARNESS FAILED") + ": " + checks + " checks, " + failures + " failures");
+        System.exit(failures == 0 ? 0 : 1);
+        }
+
+    // ------------------------------------------------------------------------------------
+    static void schema(Path repo) throws Exception
+        {
+        byte[] bytes = Files.readAllBytes(repo.resolve("schema/mininova-patch.json"));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes)) hex.append(String.format("%02x", b));
+        check(hex.toString().equals(NovationMiniNovaParams.SCHEMA_SHA256), "the generated tables match the schema's SHA-256 (regenerate with edisyn_gen.py)");
+        // Every byte from 31 to 524 is written by some parameter.
+        boolean[] covered = new boolean[NovationMiniNovaParams.PATCH_LENGTH];
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS)
+            {
+            covered[p.offset] = true;
+            if (p.kind == NovationMiniNovaParams.KIND_U14) covered[p.offset + 1] = true;
+            }
+        for (int i = 31; i < 525; i++) check(covered[i], "byte " + i + " belongs to a parameter");
+        }
+
+    static List<byte[]> patchMessages(Path root) throws IOException
+        {
+        List<Path> files = new ArrayList<>();
+        try (java.util.stream.Stream<Path> s = Files.walk(root))
+            {
+            s.filter(p -> p.toString().endsWith(".syx")).sorted().forEach(files::add);
+            }
+        List<byte[]> out = new ArrayList<>();
+        for (Path f : files)
+            for (byte[] m : split(Files.readAllBytes(f)))
+                if (m.length == NovationMiniNova.PATCH_LENGTH && NovationMiniNova.hasHeader(m)) out.add(m);
+        return out;
+        }
+
+    static List<byte[]> split(byte[] d)
+        {
+        List<byte[]> out = new ArrayList<>();
+        for (int i = 0; i < d.length; )
+            {
+            if ((d[i] & 0xFF) != 0xF0) { i++; continue; }
+            int j = i;
+            while (j < d.length && (d[j] & 0xFF) != 0xF7) j++;
+            if (j >= d.length) break;
+            out.add(Arrays.copyOfRange(d, i, j + 1));
+            i = j + 1;
+            }
+        return out;
+        }
+
+    /** Each patch parses and comes back byte for byte in the edit-buffer form (header bytes 7, 8,
+        11, 12 become 00); its S1 form passes the guard. */
+    static int roundTrip(NovationMiniNova synth, Path repo) throws IOException
+        {
+        List<byte[]> msgs = new ArrayList<>();
+        msgs.addAll(patchMessages(repo.resolve("captures")));
+        msgs.addAll(patchMessages(repo.resolve("backups")));
+        check(msgs.size() >= 2500, "found " + msgs.size() + " patch messages");
+
+        int n = 0;
+        for (byte[] m : msgs)
+            {
+            String where = (m[7] == 1 ? NovationMiniNova.BANKS[m[11] - 1] + String.format("%03d", m[12]) : "edit buffer") + " msg " + n;
+            check(NovationMiniNovaRec.recognize(m), "recognize " + where);
+            check(synth.parse(m, true) == Synth.PARSE_SUCCEEDED, "parse " + where);
+            byte[] back = synth.emit(synth.getModel(), false, true);
+            int first = -1;
+            for (int i = 0; i < m.length && first < 0; i++)
+                {
+                boolean header = i == 7 || i == 8 || i == 11 || i == 12;
+                if (back == null || (header ? back[i] != 0 : back[i] != m[i])) first = i;
+                }
+            check(first < 0, "round trip " + where + ": first difference at byte " + first);
+            byte[] s1 = synth.emit(synth.getModel(), true, false);
+            check(NovationMiniNova.sysexRefusal(s1) == null, "the S1 form of " + where + " passes the guard: " + NovationMiniNova.sysexRefusal(s1));
+            n++;
+            }
+
+        // An edited name is written as edited, padded to 16.
+        synth.parse(msgs.get(0), true);
+        synth.getModel().set("name", "MNV TEST");
+        byte[] renamed = synth.emit(synth.getModel(), false, true);
+        check(new String(renamed, NovationMiniNova.NAME_OFFSET, 16).equals("MNV TEST        "), "an edited name is written padded to 16");
+        return n;
+        }
+
+    static void recognizer(NovationMiniNova synth, Path repo) throws IOException
+        {
+        byte[] m = patchMessages(repo.resolve("captures")).get(0);
+        check(!NovationMiniNovaRec.recognize(Arrays.copyOf(m, m.length - 1)), "a short message is not recognized");
+        byte[] longer = Arrays.copyOf(m, m.length + 1);
+        longer[m.length] = (byte)0xF7;
+        check(!NovationMiniNovaRec.recognize(longer), "a 527-byte message is not recognized");
+        byte[] globals = split(Files.readAllBytes(repo.resolve("captures/20261129-160642704-dumpglobal/all.syx"))).get(0);
+        check(globals.length == 46 && !NovationMiniNovaRec.recognize(globals), "the 46-byte globals dump is not recognized");
+        byte[] notice = { (byte)0xF0, 0x00, 0x20, 0x29, 0x03, 0x01, 0x7F, 0x20, 0x00, 0x09, 0x04, 0x01, 0x01, 0x00, (byte)0xF7 };
+        check(!NovationMiniNovaRec.recognize(notice), "the global-change notice is not recognized");
+        byte[] other = m.clone();
+        other[7] = 0x04;
+        check(!NovationMiniNovaRec.recognize(other), "type 04 is not recognized");
+        byte[] bank4 = m.clone();
+        bank4[7] = 0x01; bank4[11] = 0x04;
+        check(!NovationMiniNovaRec.recognize(bank4), "bank 4 is not recognized");
+        byte[] peak = m.clone();
+        peak[4] = 0x01; peak[5] = 0x10;
+        check(synth.parse(peak, true) == Synth.PARSE_FAILED, "another Novation header is refused");
+        }
+
+    // ------------------------------------------------------------------------------------
+    static byte[] with(byte[] d, int i, int v) { byte[] c = d.clone(); c[i] = (byte)v; return c; }
+
+    /** The same approvals and refusals as mininova-editor's mnvsysex tests (R1, R2, S1). */
+    static void guard(NovationMiniNova synth) throws Exception
+        {
+        byte[] s1 = synth.emit(synth.getModel(), true, false);
+        byte[] r1 = NovationMiniNova.REQUEST_EDIT_BUFFER;
+        check(NovationMiniNova.sysexRefusal(r1) == null, "R1 is approved");
+        for (int bank = 1; bank <= 3; bank++)
+            check(NovationMiniNova.sysexRefusal(NovationMiniNova.requestPatch(bank, bank == 3 ? 127 : 0)) == null, "R2 bank " + bank + " is approved");
+        check(NovationMiniNova.sysexRefusal(s1) == null, "S1 is approved");
+        Object[][] refused = {
+            { "R1 with byte 8 = 00", with(r1, 8, 0) },
+            { "R1 one byte short", Arrays.copyOfRange(with(r1, 12, 0xF7), 0, 13) },
+            { "R2 for bank 0", NovationMiniNova.requestPatch(0, 0) },
+            { "R2 for bank 4", NovationMiniNova.requestPatch(4, 0) },
+            { "R2 with byte 8 = 01", with(NovationMiniNova.requestPatch(1, 0), 8, 1) },
+            { "command 0x42", with(r1, 7, 0x42) },
+            { "device detect 0x60", with(r1, 7, 0x60) },
+            { "stored form (type 01, bank 1)", with(with(s1, 7, 1), 11, 1) },
+            { "type 01 with bank/slot 00 00", with(s1, 7, 1) },
+            { "type 04", with(s1, 7, 4) },
+            { "bank 1 in an edit-buffer patch", with(s1, 11, 1) },
+            { "slot 5", with(s1, 12, 5) },
+            { "byte 8 = 21", with(s1, 8, 0x21) },
+            { "bytes 9-10 not 09 04", with(s1, 10, 5) },
+            { "byte 13 not 00", with(s1, 13, 1) },
+            { "byte 14 not 2A", with(s1, 14, 0x2B) },
+            { "another header", with(s1, 6, 0x7E) },
+            { "a name byte 00", with(s1, 20, 0) },
+            { "a name byte 7F", with(s1, 15, 0x7F) },
+            { "a status byte in the data", with(s1, 200, 0x90) },
+            { "no F7", with(s1, s1.length - 1, 0) },
+            { "one byte short", Arrays.copyOfRange(with(s1, s1.length - 2, 0xF7), 0, s1.length - 1) },
+            { "the Identity Request", new byte[] { (byte)0xF0, 0x7E, 0x7F, 0x06, 0x01, (byte)0xF7 } },
+        };
+        List<Object> sent = new ArrayList<>();
+        synth.captureOutgoing = sent;       // so approved messages count as sent (MIDI is off in the harness)
+        int before = synth.refused.size();
+        for (Object[] r : refused)
+            check(!synth.tryToSendSysex((byte[])r[1]), "guard refuses " + r[0]);
+        for (int cc : new int[] { 0, 32, 96, 97, 100, 101, 122, 121, 124, 127 })
+            check(!synth.tryToSendMIDI(new ShortMessage(ShortMessage.CONTROL_CHANGE, 0, cc, 1)), "guard refuses CC " + cc);
+        for (int msb : new int[] { 63, 64, 3, 127 })
+            check(!synth.tryToSendMIDI(new ShortMessage(ShortMessage.CONTROL_CHANGE, 0, 99, msb)), "guard refuses NRPN " + msb + ":x");
+        check(!synth.tryToSendMIDI(new ShortMessage(ShortMessage.PROGRAM_CHANGE, 0, 5, 0)), "guard refuses program change");
+        check(!synth.tryToSendMIDI(new ShortMessage(ShortMessage.PITCH_BEND, 0, 0, 64)), "guard refuses pitch bend");
+        check(!synth.tryToSendMIDI(new SysexMessage(with(s1, 7, 1), s1.length)), "guard refuses a stored patch as a SysexMessage");
+        int expected = refused.length + 10 + 4 + 2 + 1;
+        check(synth.refused.size() - before == expected, "guard logged " + (synth.refused.size() - before) + " refusals, expected " + expected);
+        check(synth.tryToSendMIDI(new ShortMessage(ShortMessage.NOTE_ON, 0, 60, 100)), "guard passes test notes");
+        check(synth.tryToSendMIDI(new ShortMessage(ShortMessage.CONTROL_CHANGE, 0, 123, 0)), "guard passes All Notes Off");
+        check(synth.tryToSendMIDI(new ShortMessage(ShortMessage.CONTROL_CHANGE, 0, 99, 60)), "guard passes NRPN 60:x (arp steps)");
+        check(sent.size() == 3, "exactly the three approved messages were sent (" + sent.size() + ")");
+        synth.captureOutgoing = null;
+        }
+
+    static void writeGuard(NovationMiniNova synth) throws Exception
+        {
+        List<Object> sent = new ArrayList<>();
+        synth.captureOutgoing = sent;
+        NovationMiniNova.testDialogs.clear();
+
+        check(synth.emitAll(synth.getModel(), false, false).length == 0, "a slot write produces nothing");
+        check(synth.emit(synth.getModel(), false, false) == null, "a slot write's emit() is null");
+        check(!synth.gatherPatchInfo("Write", synth.getModel(), true), "gatherPatchInfo(writing) refuses");
+        synth.writeAllParameters(synth.getModel());
+        check(NovationMiniNova.testDialogs.size() >= 2, "write refusal dialogs shown (" + NovationMiniNova.testDialogs.size() + ")");
+        boolean anyWritable = false;
+        for (boolean b : synth.getWriteableBanks()) anyWritable |= b;
+        check(!anyWritable && !synth.getSupportsPatchWrites() && !synth.getSupportsBankWrites(), "the librarian is read-only");
+
+        // Everything a user can trigger: requests, send to current, every parameter, a debounced dump.
+        synth.tryToSendSysex(synth.requestCurrentDump());
+        Model loc = synth.buildModel();
+        loc.set("bank", 2);
+        loc.set("number", 127);
+        synth.tryToSendSysex(synth.requestDump(loc));
+        synth.changePatch(loc);
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        Random r = new Random(1);
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS)
+            {
+            if (p.hidden) continue;
+            synth.getModel().set(p.key, p.storeMin + r.nextInt(p.storeMax - p.storeMin + 1));
+            synth.tryToSendMIDI(synth.emitAll(p.key));
+            }
+        synth.tryToSendMIDI(synth.emitAll("name"));
+        synth.sendPendingDump();
+
+        int patches = 0, requests = 0, shorts = 0;
+        for (Object o : sent)
+            {
+            if (o instanceof byte[])
+                {
+                byte[] d = (byte[])o;
+                check(NovationMiniNova.sysexRefusal(d) == null, "an unapproved sysex reached MIDI");
+                if (d.length == NovationMiniNova.PATCH_LENGTH) { patches++; check(d[7] == 0 && d[11] == 0 && d[12] == 0, "a patch other than S1 reached MIDI"); }
+                else requests++;
+                }
+            else if (o instanceof ShortMessage)
+                {
+                ShortMessage s = (ShortMessage)o;
+                shorts++;
+                check(s.getCommand() == ShortMessage.CONTROL_CHANGE, "a non-CC message reached MIDI");
+                check(s.getData1() != 0 && s.getData1() != 32 && s.getData1() != 122, "CC " + s.getData1() + " reached MIDI");
+                check(!(s.getData1() == 99 && (s.getData2() == 63 || s.getData2() == 64)), "NRPN " + s.getData2() + ":x reached MIDI");
+                }
+            }
+        check(patches == 2 && requests == 2 && shorts > 1000, "outgoing: " + patches + " patches, " + requests + " requests, " + shorts + " CCs");
+        synth.captureOutgoing = null;
+        synth.pendingVerify = null;
+        }
+
+    // ------------------------------------------------------------------------------------
+    /** After an S1, the R1 reply is compared and never loaded; a refusal shows the Memory Protect
+        dialog and leaves the editor's patch alone; no reply shows the ClkSourc dialog. */
+    static void verify(NovationMiniNova synth, Path repo) throws Exception
+        {
+        byte[] a000 = Files.readAllBytes(repo.resolve("captures/20261202-145425294-A000-dmpcrpch/001_526b.syx"));
+        byte[] init = Files.readAllBytes(repo.resolve("captures/20261129-160853502-C127-init-dmpcrpch/001_526b.syx"));
+        List<Object> sent = new ArrayList<>();
+        synth.captureOutgoing = sent;
+        NovationMiniNova.testDialogs.clear();
+        synth.warnedProtect = false;
+        synth.warnedNoReply = false;
+        synth.parse(a000, true);
+        byte[] before = synth.emit(synth.getModel(), false, true);
+
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        check(synth.pendingVerify != null, "an S1 sets up the check");
+        byte[] accepted = with(synth.pendingVerify, 8, 0x21);
+        check(synth.parse(accepted, false) == Synth.PARSE_IGNORE, "the matching reply is ignored, not loaded");
+        check(synth.pendingVerify == null && NovationMiniNova.testDialogs.isEmpty(), "a matching reply clears the check without a dialog");
+
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        byte[] refusedReply = with(init, 8, 0x21);
+        check(synth.parse(refusedReply, false) == Synth.PARSE_IGNORE, "a different reply is ignored, not loaded");
+        check(NovationMiniNova.testDialogs.contains(NovationMiniNova.PROTECT_TITLE), "a different reply shows the Memory Protect dialog");
+        check(Arrays.equals(before, synth.emit(synth.getModel(), false, true)), "the editor's patch is unchanged after a refusal");
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        synth.parse(refusedReply, false);
+        check(Collections.frequency(NovationMiniNova.testDialogs, NovationMiniNova.PROTECT_TITLE) == 1, "the Memory Protect dialog appears once, not per send");
+
+        synth.tryToSendMIDI(synth.emitAll(synth.getModel(), true, false));
+        synth.verifyTimedOut();
+        check(NovationMiniNova.testDialogs.contains(NovationMiniNova.NO_REPLY_TITLE) && synth.pendingVerify == null, "no reply shows the ClkSourc dialog");
+
+        check(synth.parse(refusedReply, false) == Synth.PARSE_SUCCEEDED && synth.getModel().get("name", "").startsWith("|nitial"),
+            "with no check pending, an R1 reply loads as usual");
+        synth.captureOutgoing = null;
+        synth.pendingVerify = null;
+        }
+
+    // ------------------------------------------------------------------------------------
+    static void feed(NovationMiniNova synth, int channel, int cc, int value)
+        {
+        synth.handleSynthCCOrNRPN(new Midi.CCData(Midi.CCDATA_TYPE_RAW_CC, cc, value, channel, false));
+        }
+
+    /** emitAll(key) gives exactly mnvpatch.live_controls' messages; fed back in as if from the
+        panel, they set exactly that value. */
+    static int liveVectors(NovationMiniNova synth, Path file) throws IOException
+        {
+        Object root = new Json(new String(Files.readAllBytes(file), "UTF-8")).value();
+        @SuppressWarnings("unchecked") List<Object> params = (List<Object>)((Map<String, Object>)root).get("params");
+        Map<String, NovationMiniNovaParams.P> byId = new HashMap<>();
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS) byId.put(p.id, p);
+        Model model = synth.getModel();
+        int channel = synth.getChannelOut(), cases = 0;
+        for (Object o : params)
+            {
+            @SuppressWarnings("unchecked") Map<String, Object> jp = (Map<String, Object>)o;
+            NovationMiniNovaParams.P p = byId.get((String)jp.get("id"));
+            check(p != null, jp.get("id") + " has live vectors but no parameter");
+            if (p == null) continue;
+            @SuppressWarnings("unchecked") List<Object> cs = (List<Object>)jp.get("cases");
+            for (Object co : cs)
+                {
+                @SuppressWarnings("unchecked") Map<String, Object> c = (Map<String, Object>)co;
+                int v = ((Number)c.get("value")).intValue();
+                @SuppressWarnings("unchecked") List<Object> want = (List<Object>)c.get("messages");
+                model.set(p.key, v);
+                Object[] out = synth.emitAll(p.key);
+                boolean same = out.length == want.size();
+                for (int i = 0; same && i < out.length; i++)
+                    {
+                    ShortMessage s = (ShortMessage)out[i];
+                    @SuppressWarnings("unchecked") List<Object> w = (List<Object>)want.get(i);
+                    same = s.getCommand() == ShortMessage.CONTROL_CHANGE && s.getData1() == ((Number)w.get(0)).intValue()
+                        && s.getData2() == ((Number)w.get(1)).intValue();
+                    }
+                check(same, p.id + "=" + v + ": emitAll differs from live_controls");
+
+                model.set(p.key, v == p.chartMin ? p.chartMax : p.chartMin);       // something else first
+                for (Object w : want)
+                    {
+                    @SuppressWarnings("unchecked") List<Object> m = (List<Object>)w;
+                    feed(synth, channel, ((Number)m.get(0)).intValue(), ((Number)m.get(1)).intValue());
+                    }
+                check(model.get(p.key, -1) == v, p.id + "=" + v + ": following the panel set " + model.get(p.key, -1));
+                cases++;
+                }
+            }
+        // Messages on another channel are ignored.
+        NovationMiniNovaParams.P f = byId.get("filter1_frequency");
+        model.set(f.key, 10);
+        feed(synth, (channel + 1) % 16, f.cc, 99);
+        check(model.get(f.key, -1) == 10, "a CC on another channel is ignored");
+        return cases;
+        }
+
+    // ------------------------------------------------------------------------------------
+    static void collectChoosers(java.awt.Component c, List<NovationMiniNova.MiniNovaChooser> out)
+        {
+        if (c instanceof NovationMiniNova.MiniNovaChooser) out.add((NovationMiniNova.MiniNovaChooser)c);
+        if (c instanceof java.awt.Container)
+            for (java.awt.Component child : ((java.awt.Container)c).getComponents())
+                collectChoosers(child, out);
+        }
+
+    /** Every chooser shows each of its values as that value's label, map() names it, and picking
+        each entry stores its value (as for the Peak). */
+    static int choosers(NovationMiniNova synth)
+        {
+        List<NovationMiniNova.MiniNovaChooser> found = new ArrayList<>();
+        collectChoosers(synth.tabs, found);
+        int expected = 0;
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS)
+            if (!p.hidden && p.widget == NovationMiniNovaParams.WIDGET_CHOOSER) expected++;
+        check(found.size() == expected, "choosers: " + found.size() + " found, " + expected + " chooser parameters");
+        int shown = 0;
+        for (NovationMiniNova.MiniNovaChooser c : found)
+            {
+            String key = c.getKey();
+            for (int i = 0; i < c.values.length; i++)
+                {
+                int v = c.values[i];
+                synth.getModel().set(key, v);
+                check(c.getIndex() == i, key + " = " + v + " shows entry " + c.getIndex() + ", not " + i);
+                check(c.map(v).equals(c.getElement(i)), key + " = " + v + " maps to '" + c.map(v) + "', not '" + c.getElement(i) + "'");
+                shown++;
+                }
+            for (int i = c.values.length - 1; i >= 0; i--)
+                {
+                c.getCombo().setSelectedIndex(i);
+                check(synth.getModel().get(key, -1) == c.values[i], key + ": picking '" + c.getElement(i) + "' stored " + synth.getModel().get(key, -1) + ", not " + c.values[i]);
+                }
+            }
+        return shown;
+        }
+
+    // ------------------------------------------------------------------------------------
+    /** A minimal JSON reader (copied from the Peak editor's PeakHarness). */
+    static final class Json
+        {
+        final String s;
+        int i = 0;
+        Json(String s) { this.s = s; }
+
+        Object value()
+            {
+            ws();
+            char c = s.charAt(i);
+            if (c == '{')
+                {
+                Map<String, Object> m = new LinkedHashMap<>();
+                i++; ws();
+                if (s.charAt(i) == '}') { i++; return m; }
+                while (true)
+                    {
+                    ws(); String k = (String)value(); ws(); expect(':');
+                    m.put(k, value()); ws();
+                    if (s.charAt(i) == ',') { i++; continue; }
+                    expect('}'); return m;
+                    }
+                }
+            if (c == '[')
+                {
+                List<Object> l = new ArrayList<>();
+                i++; ws();
+                if (s.charAt(i) == ']') { i++; return l; }
+                while (true)
+                    {
+                    l.add(value()); ws();
+                    if (s.charAt(i) == ',') { i++; continue; }
+                    expect(']'); return l;
+                    }
+                }
+            if (c == '"')
+                {
+                StringBuilder b = new StringBuilder();
+                i++;
+                while (s.charAt(i) != '"')
+                    {
+                    char ch = s.charAt(i++);
+                    if (ch == '\\')
+                        {
+                        char e = s.charAt(i++);
+                        if (e == 'u') { b.append((char)Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
+                        else b.append(e == 'n' ? '\n' : e == 't' ? '\t' : e);
+                        }
+                    else b.append(ch);
+                    }
+                i++;
+                return b.toString();
+                }
+            if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
+            if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
+            if (s.startsWith("null", i)) { i += 4; return null; }
+            int start = i;
+            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
+            return Double.parseDouble(s.substring(start, i));
+            }
+
+        void ws() { while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++; }
+        void expect(char c) { if (s.charAt(i) != c) throw new IllegalStateException("JSON: expected " + c + " at " + i); i++; }
+        }
+    }
