@@ -72,6 +72,8 @@ public class MiniNovaHarness
         System.out.println("live vectors: " + vectors + " cases sent and followed");
         int shown = choosers(synth);
         System.out.println("choosers: " + shown + " values shown and picked");
+        policy(synth, repo);
+        System.out.println("policy: done");
 
         System.out.println((failures == 0 ? "MININOVA HARNESS OK" : "MININOVA HARNESS FAILED") + ": " + checks + " checks, " + failures + " failures");
         System.exit(failures == 0 ? 0 : 1);
@@ -432,6 +434,90 @@ public class MiniNovaHarness
                 }
             }
         return shown;
+        }
+
+    // ------------------------------------------------------------------------------------
+    /** 1,000 rounds each of mutate, recombine, crossover, opposite and morph over backup patches
+        (adapted from the Peak harness): keys that aren't mutation keys never change; changed values
+        stay in the chart's range (choosers on listed values); pitch routings are never created,
+        changed or removed; the name and hidden bytes never change. */
+    static void policy(NovationMiniNova synth, Path repo) throws IOException
+        {
+        List<byte[]> msgs = patchMessages(repo.resolve("backups"));
+        Random r = new Random(42);
+        List<Model> pool = new ArrayList<>();
+        for (int i = 0; i < 200; i++)
+            {
+            synth.parse(msgs.get(r.nextInt(msgs.size())), true);
+            pool.add(synth.getModel().copy());
+            }
+        String[] mutationKeys = synth.getMutationKeys();
+        Set<String> mutable = new HashSet<>(Arrays.asList(mutationKeys));
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS)
+            {
+            if (p.hidden || p.immutable) check(!mutable.contains(p.key), p.key + " is hidden or immutable but mutable");
+            if (p.excludedByDefault) check(!mutable.contains(p.key), p.key + " should be excluded from mutation by default");
+            }
+        check(!mutable.contains("name") && !mutable.contains("bank") && !mutable.contains("number"), "the name and location are not mutable");
+        Set<String> paramKeys = new HashSet<>();
+        for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS) paramKeys.add(p.key);
+        for (String k : mutationKeys) check(paramKeys.contains(k), k + " is mutable but isn't a patch parameter");
+        for (String k : mutationKeys) check(!k.startsWith("namebyte"), k + " is a hidden key but mutable");
+        check(pool.get(0) instanceof NovationMiniNova.MiniNovaModel, "model copies keep the MiniNova mutation hook");
+        System.out.println("  " + mutationKeys.length + " mutation keys by default");
+
+        String[] ops = { "mutate", "recombine", "crossover", "opposite", "morph" };
+        for (String op : ops)
+            {
+            int changed = 0, lockedSeen = 0;
+            for (int round = 0; round < 1000; round++)
+                {
+                Model before = pool.get(r.nextInt(pool.size()));
+                Model other = pool.get(r.nextInt(pool.size()));
+                Model m = before.copy();
+                switch (op)
+                    {
+                    case "mutate":    m.mutate(r, mutationKeys, 1.0); break;
+                    case "recombine": m.recombine(r, other, mutationKeys, 1.0); break;
+                    case "crossover": m.crossover(r, other, mutationKeys, 0.5); break;
+                    case "opposite":  m.opposite(r, other, mutationKeys, 1.0, true); break;
+                    default:
+                        m.morph(r, new Model[] { before, other, before.copy(), other.copy() }, before, mutationKeys,
+                            new double[] { r.nextDouble(), r.nextDouble(), r.nextDouble(), r.nextDouble() },
+                            new double[] { 0.5, 0.5, 0.5, 0.5 }, Model.CATEGORICAL_STRATEGY_STRONGEST);
+                    }
+                for (NovationMiniNovaParams.P p : NovationMiniNovaParams.PARAMS)
+                    {
+                    int was = before.get(p.key, 0), now = m.get(p.key, 0);
+                    if (!mutable.contains(p.key))
+                        check(was == now, op + ": " + p.key + " is not mutable but changed " + was + " -> " + now);
+                    else if (was != now)
+                        {
+                        changed++;
+                        check(now >= p.chartMin && now <= p.chartMax, op + ": " + p.key + " = " + now + " outside " + p.chartMin + ".." + p.chartMax);
+                        if (p.widget == NovationMiniNovaParams.WIDGET_CHOOSER)
+                            check(NovationMiniNova.MiniNovaModel.contains(p.values, now), op + ": chooser " + p.key + " = " + now + " is not a listed value");
+                        }
+                    }
+                for (int g = 0; g < NovationMiniNovaParams.GUARD_KINDS.length; g++)
+                    {
+                    String[] keys = NovationMiniNovaParams.GUARD_KEYS[g];
+                    int[] locked = NovationMiniNovaParams.GUARD_VALUES[g];
+                    int neutral = NovationMiniNovaParams.GUARD_LIMITS[g];
+                    boolean liveBefore = NovationMiniNova.MiniNovaModel.contains(locked, before.get(keys[1], -1)) && before.get(keys[0], 0) != neutral;
+                    boolean liveAfter = NovationMiniNova.MiniNovaModel.contains(locked, m.get(keys[1], -1)) && m.get(keys[0], 0) != neutral;
+                    if (liveBefore) lockedSeen++;
+                    if (liveBefore || liveAfter)
+                        for (String k : keys)
+                            check(before.get(k, 0) == m.get(k, 0), op + ": pitch routing " + keys[1] + " changed via " + k + " " + before.get(k, 0) + " -> " + m.get(k, 0));
+                    }
+                check(m.get("name", "").equals(before.get("name", "")), op + ": the name changed");
+                for (int i = 0; i < NovationMiniNova.NAME_LENGTH; i++)
+                    check(m.get(NovationMiniNova.nameByteKey(i), 0) == before.get(NovationMiniNova.nameByteKey(i), 0), op + ": a name byte changed");
+                }
+            System.out.println("  " + op + ": " + changed + " values changed in 1000 rounds; " + lockedSeen + " pitch routings met and kept");
+            check(changed > 1000, op + " changed almost nothing");
+            }
         }
 
     // ------------------------------------------------------------------------------------

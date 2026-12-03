@@ -15,6 +15,7 @@ final class NovationMiniNovaParams
     static final int KIND_U7 = 0, KIND_U14 = 1, KIND_BITS = 2;
     static final int ROUTE_NONE = 0, ROUTE_CC = 1, ROUTE_NRPN = 2, ROUTE_NRPN14 = 3, ROUTE_NRPN_MAP = 4, ROUTE_DUMP = 5;
     static final int WIDGET_DIAL = 0, WIDGET_CHOOSER = 1, WIDGET_CHECK = 2;
+    static final int GUARD_ROUTE_LOCK = 0;
 
     /** One patch parameter: a whole byte (u7), a byte pair (u14, MSB first) or a bit field of a packed
         byte. Offsets are absolute message offsets (F0 = 0). Values are stored values; the display
@@ -170,6 +171,57 @@ final class NovationMiniNovaParams
     static final int[] M32 = { 50, 51 };
     static final int[] M33 = { 1, 2, 3, 4, 5, 6, 7, 8 };
     static final int[] M34 = { 0, 127 };
+
+    /** Exploration guards (tools/mininova-gen/policy.py). GUARD_ROUTE_LOCK keys: depth,
+        destination, sources; LIMITS: the neutral depth; VALUES: the locked destinations. */
+    static final int[] GUARD_KINDS = { GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK, GUARD_ROUTE_LOCK };
+    static final String[][] GUARD_KEYS =
+        {
+        { "modmatrix1depth", "modmatrix1destination", "modmatrix1source1", "modmatrix1source2" },
+        { "modmatrix2depth", "modmatrix2destination", "modmatrix2source1", "modmatrix2source2" },
+        { "modmatrix3depth", "modmatrix3destination", "modmatrix3source1", "modmatrix3source2" },
+        { "modmatrix4depth", "modmatrix4destination", "modmatrix4source1", "modmatrix4source2" },
+        { "modmatrix5depth", "modmatrix5destination", "modmatrix5source1", "modmatrix5source2" },
+        { "modmatrix6depth", "modmatrix6destination", "modmatrix6source1", "modmatrix6source2" },
+        { "modmatrix7depth", "modmatrix7destination", "modmatrix7source1", "modmatrix7source2" },
+        { "modmatrix8depth", "modmatrix8destination", "modmatrix8source1", "modmatrix8source2" },
+        { "modmatrix9depth", "modmatrix9destination", "modmatrix9source1", "modmatrix9source2" },
+        { "modmatrix10depth", "modmatrix10destination", "modmatrix10source1", "modmatrix10source2" },
+        { "modmatrix11depth", "modmatrix11destination", "modmatrix11source1", "modmatrix11source2" },
+        { "modmatrix12depth", "modmatrix12destination", "modmatrix12source1", "modmatrix12source2" },
+        { "modmatrix13depth", "modmatrix13destination", "modmatrix13source1", "modmatrix13source2" },
+        { "modmatrix14depth", "modmatrix14destination", "modmatrix14source1", "modmatrix14source2" },
+        { "modmatrix15depth", "modmatrix15destination", "modmatrix15source1", "modmatrix15source2" },
+        { "modmatrix16depth", "modmatrix16destination", "modmatrix16source1", "modmatrix16source2" },
+        { "modmatrix17depth", "modmatrix17destination", "modmatrix17source1", "modmatrix17source2" },
+        { "modmatrix18depth", "modmatrix18destination", "modmatrix18source1", "modmatrix18source2" },
+        { "modmatrix19depth", "modmatrix19destination", "modmatrix19source1", "modmatrix19source2" },
+        { "modmatrix20depth", "modmatrix20destination", "modmatrix20source1", "modmatrix20source2" },
+        };
+    static final int[] GUARD_LIMITS = { 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64 };
+    static final int[][] GUARD_VALUES =
+        {
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        { 0, 1, 2, 3, 69 },
+        };
 
     static final P[] PARAMS =
         {

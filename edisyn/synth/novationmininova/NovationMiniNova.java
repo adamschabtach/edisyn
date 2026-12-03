@@ -154,6 +154,8 @@ public class NovationMiniNova extends Synth
             }
 
         mutationMap.setFree("name", false, false);
+        mutationMap.setFree("bank", false, false);      // the location, not a sound: never explored
+        mutationMap.setFree("number", false, false);
         model.set("bank", 0);
         model.set("number", 0);
         loadDefaults();
@@ -762,12 +764,13 @@ public class NovationMiniNova extends Synth
         }
 
     // ======================================================================================
-    // Exploration policy (tools/mininova-gen/policy.py; guards come with milestone 4)
+    // Exploration policy (tools/mininova-gen/policy.py)
 
     public Model buildModel() { return new MiniNovaModel(); }
 
-    /** Keeps mutated values inside the chart's range, a chooser to its listed values, and never
-        touches hidden or immutable parameters. */
+    /** Keeps mutated values inside the chart's range, a chooser to its listed values, never
+        touches hidden or immutable parameters, and applies the route locks: a mod matrix routing
+        to a pitch destination is never created, changed or removed (adapted from the Peak editor). */
     public static class MiniNovaModel extends Model
         {
         public int reviseMutatedValue(String key, int old, int current)
@@ -781,6 +784,24 @@ public class NovationMiniNova extends Synth
                 for (int x : p.values)
                     if (x >= p.chartMin && x <= p.chartMax && (best == old || Math.abs(x - v) < Math.abs(best - v))) best = x;
                 v = best;
+                }
+
+            for (int g = 0; g < NovationMiniNovaParams.GUARD_KINDS.length; g++)
+                {
+                if (NovationMiniNovaParams.GUARD_KINDS[g] != NovationMiniNovaParams.GUARD_ROUTE_LOCK) continue;
+                String[] keys = NovationMiniNovaParams.GUARD_KEYS[g];      // depth, destination, sources
+                if (!Arrays.asList(keys).contains(key)) continue;
+                int neutralDepth = NovationMiniNovaParams.GUARD_LIMITS[g];
+                int[] locked = NovationMiniNovaParams.GUARD_VALUES[g];
+                boolean neutral = get(keys[0], neutralDepth) == neutralDepth;
+                if (key.equals(keys[1]))
+                    {
+                    if (v != old && !neutral && (contains(locked, old) || contains(locked, v))) v = old;
+                    }
+                else if (contains(locked, get(keys[1], -1)))
+                    {
+                    if (key.equals(keys[0]) || !neutral) v = old;
+                    }
                 }
             return v;
             }
