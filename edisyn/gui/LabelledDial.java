@@ -573,14 +573,21 @@ public class LabelledDial extends NumericalComponent
         
         public double getCanonicalStartAngle()
             {
-            if (isSymmetric())
-                {
-                return 90 + (270 / 2);
-                }
-            else
-                {
-                return 270;
-                }
+            // All dials use the same 270-degree track, 7:30 to 4:30, with
+            // the gap centered at the bottom.
+            return 90 + (270 / 2);
+            }
+
+        /** For symmetric dials, the value treated as the center (zero) point,
+            from which the value arc is drawn outward. */
+        int getSymmetricCenter()
+            {
+            int min = getMin();
+            int max = getMax();
+            if ((subtractForDisplay == 64 || subtractForDisplay == 50) &&
+                subtractForDisplay > min && subtractForDisplay < max)
+                return subtractForDisplay;
+            return (int)Math.ceil((min + max) / 2.0);
             }
                        
         public void paintComponent(Graphics g)
@@ -660,8 +667,37 @@ public class LabelledDial extends NumericalComponent
                     }
                 }
 
-            arc.setArc(rect.getX() + Style.DIAL_STROKE_WIDTH() / 2, rect.getY() + Style.DIAL_STROKE_WIDTH()/2, rect.getWidth() - Style.DIAL_STROKE_WIDTH(), rect.getHeight() - Style.DIAL_STROKE_WIDTH(), startAngle, interval, Arc2D.OPEN);            
+            double arcStart = startAngle;
+            if (isSymmetric() && max > min)
+                {
+                // Bipolar: draw from the top of the track (the center value)
+                // outward toward the current value.  Each half maps separately
+                // so the center value lands exactly at the top.
+                int center = getSymmetricCenter();
+                arcStart = startAngle - 135;
+                if (state > center)
+                    interval = -((state - center) / (double)(max - center) * 135);
+                else if (state < center)
+                    interval = ((center - state) / (double)(center - min) * 135);
+                else
+                    interval = 0;
+                }
+
+            arc.setArc(rect.getX() + Style.DIAL_STROKE_WIDTH() / 2, rect.getY() + Style.DIAL_STROKE_WIDTH()/2, rect.getWidth() - Style.DIAL_STROKE_WIDTH(), rect.getHeight() - Style.DIAL_STROKE_WIDTH(), arcStart, interval, Arc2D.OPEN);
             graphics.draw(arc);
+
+            // Short pointer at the value position, running inward from just
+            // inside the track.  Kept short so it stays clear of the digits.
+            double pointerAngle = Math.toRadians(arcStart + interval);
+            double cx = rect.getX() + rect.getWidth() / 2.0;
+            double cy = rect.getY() + rect.getHeight() / 2.0;
+            double trackRadius = (rect.getWidth() - Style.DIAL_STROKE_WIDTH()) / 2.0;
+            double outer = trackRadius - Style.DIAL_STROKE_WIDTH() / 2.0 - 1.0;
+            double inner = outer - Math.max(3.0, trackRadius * 0.22);
+            double cos = Math.cos(pointerAngle);
+            double sin = Math.sin(pointerAngle);
+            graphics.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_BEVEL));
+            graphics.draw(new Line2D.Double(cx + outer * cos, cy - outer * sin, cx + inner * cos, cy - inner * sin));
 
             graphics.setRenderingHints(oldHints);
             }
